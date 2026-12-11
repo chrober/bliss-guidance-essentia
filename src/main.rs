@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Native SPI v3 process, deliberately shadow-neutral until the actual
-//! General Metric and human listening-quality gate are independently passed.
-//! The ONLY emitted guidance list is empty. No playlist or sidecar writes.
+//! Native SPI v3 process with explicit experimental geometry-based guidance.
+//! Passive sessions stay neutral. No playlist or sidecar writes.
 
 use bliss_playlist_guidance_spi::{
     encode, Anchor, ArtifactDescriptor, Candidate, Capability, ChannelDescriptor, Diagnostics,
     GuidanceRequest, GuidanceResponse, GuidanceScope, Manifest, ResourceAccess, ResourceDescriptor,
     ScoreContext, PROTOCOL_NAME, SPI_VERSION,
 };
+mod experimental;
 mod v3;
 use essentia_feature_store::inspect;
 use essentia_similarity_core::{geometric_similarity, Metric};
@@ -58,6 +58,7 @@ struct Prepared {
     keys: HashMap<String, String>,
     anchors: HashSet<String>,
     requests: u64,
+    experimental_channel: Option<String>,
 }
 
 #[derive(Default)]
@@ -292,6 +293,7 @@ fn prepare(
         keys,
         anchors: anchor_ids,
         requests: 0,
+        experimental_channel: None,
     })
 }
 
@@ -406,17 +408,33 @@ fn score(
         labels = Some(class_names);
         vectors.push(vector);
     }
-    for values in vectors.iter().skip(1) {
-        if geometric_similarity(vectors[0], values, prepared.metric).is_err() {
+    let mut signals = Vec::new();
+    for (candidate, values) in candidates.iter().zip(vectors.iter().skip(1)) {
+        let Ok(similarity) = geometric_similarity(vectors[0], values, prepared.metric) else {
             return neutral(request_id, "SCORE_GEOMETRY_UNUSABLE", n, requests);
+        };
+        if let Some(channel) = &prepared.experimental_channel {
+            let Some(signal) = experimental::signed_centered_cosine(similarity) else {
+                return neutral(request_id, "SCORE_GEOMETRY_UNUSABLE", n, requests);
+            };
+            if signal != 0.0 {
+                signals.push(bliss_playlist_guidance_spi::GuidanceSignal {
+                    candidate_id: candidate.candidate_id.clone(),
+                    channel: channel.clone(),
+                    scope: GuidanceScope::Global,
+                    score: signal,
+                    confidence: 1.0,
+                    rationale: Some("Experimental centered-cosine profile association".into()),
+                    observed_at: None,
+                    observation: Some(json!({"normalization":"signed_centered_cosine_v1","affine_similarity":similarity,"experimental":true})),
+                });
+            }
         }
     }
-    // Real feature-vectors have been evaluated. Still NO guidance scores:
-    // geometry is not perceptually calibrated, no General Metric winner exists.
     GuidanceResponse::Scores {
         provider_id: PROVIDER.into(),
         request_id,
-        signals: vec![],
+        signals,
         diagnostics: diagnostics("shadow_evaluated_no_active_signals", None, n, requests),
     }
 }
@@ -533,7 +551,7 @@ fn main() {
             json!({
                 "schema_version":1,"program":"bliss-guidance-essentia",
                 "version":env!("CARGO_PKG_VERSION"),"provider_id":PROVIDER,
-                "spi_version":bliss_playlist_guidance_spi::V3_SPI_VERSION,"mode":"shadow_only"
+                "spi_version":bliss_playlist_guidance_spi::V3_SPI_VERSION,"mode":"experimental_opt_in"
             })
         );
         return;

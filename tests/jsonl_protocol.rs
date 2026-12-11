@@ -92,10 +92,7 @@ impl Process {
     fn describe(&mut self) {
         let m = self.exchange(&json!({"type":"describe","spi_version":3,"protocol":"bliss-guidance-jsonl-v3","supported_scopes":["global"],"supported_host_policies":["bounded_influence"],"preparation_capabilities":[]}));
         let manifest = decode_v3_manifest(&m.to_string(), "essentia-guidance").unwrap();
-        assert!(manifest
-            .channels
-            .iter()
-            .all(|c| c.supported_host_policies.is_empty()));
+        assert_eq!(manifest.channels.len(), 3);
     }
     fn close(mut self) {
         let v = self.exchange(&json!({"type":"close","spi_version":3}));
@@ -182,4 +179,84 @@ fn mutated_snapshot_refuses_scoring_and_clears_state() {
     );
     assert_eq!(p.exchange(&score(&["a"]))["type"], "error");
     p.close();
+}
+
+#[test]
+fn active_opt_in_signs_batch_independence_and_host_weights() {
+    let f = fixture();
+    let conn = Connection::open(&f.db).unwrap();
+    let labels: Vec<_> = (0..56).map(|i| format!("mood{i}")).collect();
+    conn.execute(
+        "INSERT INTO feature_models VALUES ('mood-model','pre-v1','mean',?1,0)",
+        [serde_json::to_string(&labels).unwrap()],
+    )
+    .unwrap();
+    for (key, inverse) in [("seed", false), ("a", true)] {
+        let bytes: Vec<u8> = (0..56)
+            .flat_map(|i| {
+                let v = i as f32 / 64.0;
+                (if inverse { 1.0 - v } else { v }).to_le_bytes()
+            })
+            .collect();
+        conn.execute(
+            "INSERT INTO feature_tracks VALUES (?1,'moodtheme','mood_theme','mood-model',?2)",
+            params![key, bytes],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    let original = fs::read(&f.db).unwrap();
+    let mut prep = f.prepare.clone();
+    prep["resources"][0]["consistency"]["generation"] =
+        json!(format!("sha256:{:x}", Sha256::digest(&original)));
+    prep["options"] = json!({"experimental_guidance_opt_in":true,"experimental_preview_opt_in":true,"genre_model_key":"fixture-model","moodtheme_model_key":"mood-model"});
+    prep["selected_channels"] = json!([{"channel":"essentia_genre","policy":"bounded_influence","weight":0.2},{"channel":"essentia_mood","policy":"bounded_influence","weight":0.3}]);
+    let mut p = Process::new();
+    p.describe();
+    let mut no_opt_in = prep.clone();
+    no_opt_in["options"]["experimental_guidance_opt_in"] = json!(false);
+    assert_eq!(
+        p.exchange(&no_opt_in)["code"],
+        "EXPERIMENTAL_GUIDANCE_OPT_IN_REQUIRED"
+    );
+    assert_eq!(p.exchange(&prep)["type"], "prepared");
+    let single = p.exchange(&score(&["a"]));
+    let signals = single["signals"].as_array().unwrap();
+    assert_eq!(signals.len(), 2);
+    let mood = signals
+        .iter()
+        .find(|s| s["channel"] == "essentia_mood")
+        .unwrap();
+    assert!((mood["score"].as_f64().unwrap() + 1.0).abs() < 1e-10);
+    let genre = signals
+        .iter()
+        .find(|s| s["channel"] == "essentia_genre")
+        .unwrap();
+    assert!(genre["score"].as_f64().unwrap() > 0.0);
+    let multi = p.exchange(&score(&["missing", "a", "b"]));
+    let valid_a: Vec<_> = multi["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["candidate_id"] == "a")
+        .cloned()
+        .collect();
+    assert_eq!(valid_a, *signals);
+    assert_eq!(multi["signals"].as_array().unwrap().len(), 3);
+    prep["selected_channels"][0]["weight"] = json!(0.9);
+    prep["selected_channels"][1]["weight"] = json!(0.8);
+    assert_eq!(p.exchange(&prep)["type"], "prepared");
+    assert_eq!(p.exchange(&score(&["a"]))["signals"], single["signals"]);
+    prep["selected_channels"] =
+        json!([{"channel":"essentia_genre","policy":"bounded_influence","weight":0.2}]);
+    assert_eq!(p.exchange(&prep)["type"], "prepared");
+    assert_eq!(
+        p.exchange(&score(&["a"]))["signals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    p.close();
+    assert_eq!(fs::read(&f.db).unwrap(), original);
 }
