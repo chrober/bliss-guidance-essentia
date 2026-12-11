@@ -1,7 +1,7 @@
 //! Explicit experimental provider scoring, no distribution fitting.
 use super::{diagnostics, neutral, prepare, score, Prepared, MAX_CANDIDATES, PROVIDER};
 use bliss_playlist_guidance_spi::{
-    ArtifactDescriptor, Anchor, Candidate, GuidanceResponse, GuidanceScope, ResourceDescriptor,
+    Anchor, ArtifactDescriptor, Candidate, GuidanceResponse, GuidanceScope, ResourceDescriptor,
     ScoreContext, V3ChannelSelection,
 };
 use serde_json::{json, Value};
@@ -32,11 +32,22 @@ impl Active {
         selected: &[V3ChannelSelection],
     ) -> Result<Self, &'static str> {
         let options = options.as_object().ok_or("INVALID_PREPARE_OPTIONS")?;
-        if options.get("experimental_guidance_opt_in").and_then(Value::as_bool) != Some(true) {
+        if options
+            .get("experimental_guidance_opt_in")
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
             return Err("EXPERIMENTAL_GUIDANCE_OPT_IN_REQUIRED");
         }
-        if !options.keys().all(|k| matches!(k.as_str(), "experimental_guidance_opt_in" |
-            "experimental_preview_opt_in" | "genre_model_key" | "moodtheme_model_key")) {
+        if !options.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "experimental_guidance_opt_in"
+                    | "experimental_preview_opt_in"
+                    | "genre_model_key"
+                    | "moodtheme_model_key"
+            )
+        }) {
             return Err("UNSUPPORTED_PREPARE_OPTION");
         }
         let preview = match options.get("experimental_preview_opt_in") {
@@ -45,14 +56,24 @@ impl Active {
         };
         let mut heads = BTreeMap::new();
         for selection in selected {
-            let (channel, model, key) = CHANNELS.iter().find(|c| c.0 == selection.channel)
+            let (channel, model, key) = CHANNELS
+                .iter()
+                .find(|c| c.0 == selection.channel)
                 .ok_or("UNSUPPORTED_ACTIVE_CHANNEL")?;
-            let fingerprint = options.get(*key).and_then(Value::as_str)
+            let fingerprint = options
+                .get(*key)
+                .and_then(Value::as_str)
                 .ok_or("INVALID_MODEL_FINGERPRINT")?;
-            let mut head = prepare(job_id.to_owned(), json!({
-                "model_id":model, "metric":"affine_centered_cosine_v1",
-                "expected_model_key":fingerprint,"experimental_preview_opt_in":preview
-            }), artifacts.to_vec(), resources.to_vec(), anchors.to_vec())?;
+            let mut head = prepare(
+                job_id.to_owned(),
+                json!({
+                    "model_id":model, "metric":"affine_centered_cosine_v1",
+                    "expected_model_key":fingerprint,"experimental_preview_opt_in":preview
+                }),
+                artifacts.to_vec(),
+                resources.to_vec(),
+                anchors.to_vec(),
+            )?;
             head.experimental_channel = Some((*channel).into());
             heads.insert((*channel).into(), head);
         }
@@ -60,20 +81,44 @@ impl Active {
     }
 
     pub(super) fn score(
-        &mut self, request_id: String, context: ScoreContext, candidates: Vec<Candidate>,
+        &mut self,
+        request_id: String,
+        context: ScoreContext,
+        candidates: Vec<Candidate>,
     ) -> GuidanceResponse {
         self.requests += 1;
         let n = candidates.len();
         if !(1..=MAX_CANDIDATES).contains(&n) {
-            return neutral(request_id, "BOUNDED_CANDIDATE_BATCH_REQUIRED", n, self.requests);
+            return neutral(
+                request_id,
+                "BOUNDED_CANDIDATE_BATCH_REQUIRED",
+                n,
+                self.requests,
+            );
         }
-        if context.scope != GuidanceScope::Global || context.context_track_ids.len() != 1
-            || context.left_anchor_id.is_some() || context.right_anchor_id.is_some() {
-            return neutral(request_id, "ONE_VERIFIED_GLOBAL_ANCHOR_REQUIRED", n, self.requests);
+        if context.scope != GuidanceScope::Global
+            || context.context_track_ids.len() != 1
+            || context.left_anchor_id.is_some()
+            || context.right_anchor_id.is_some()
+        {
+            return neutral(
+                request_id,
+                "ONE_VERIFIED_GLOBAL_ANCHOR_REQUIRED",
+                n,
+                self.requests,
+            );
         }
         let mut seen = HashSet::new();
-        if candidates.iter().any(|c| c.candidate_id.is_empty() || !seen.insert(&c.candidate_id)) {
-            return neutral(request_id, "DUPLICATE_OR_EMPTY_CANDIDATE_ID", n, self.requests);
+        if candidates
+            .iter()
+            .any(|c| c.candidate_id.is_empty() || !seen.insert(&c.candidate_id))
+        {
+            return neutral(
+                request_id,
+                "DUPLICATE_OR_EMPTY_CANDIDATE_ID",
+                n,
+                self.requests,
+            );
         }
         let mut signals = Vec::new();
         let mut unavailable = 0;
@@ -86,8 +131,15 @@ impl Active {
                     unavailable += 1;
                     continue;
                 }
-                if let GuidanceResponse::Scores { signals: pair, diagnostics, .. } = score(
-                    head, request_id.clone(), context.clone(), vec![candidate.clone()],
+                if let GuidanceResponse::Scores {
+                    signals: pair,
+                    diagnostics,
+                    ..
+                } = score(
+                    head,
+                    request_id.clone(),
+                    context.clone(),
+                    vec![candidate.clone()],
                 ) {
                     if diagnostics.state.as_deref() == Some("neutral_fallback") {
                         unavailable += 1;
@@ -103,7 +155,12 @@ impl Active {
             "unavailable_pair_channels":unavailable,"emitted_signal_count":signals.len(),
             "actual_general_quality_validated":false,"playlist_queue_or_sidecar_writes":false
         }));
-        GuidanceResponse::Scores { provider_id: PROVIDER.into(), request_id, signals, diagnostics: d }
+        GuidanceResponse::Scores {
+            provider_id: PROVIDER.into(),
+            request_id,
+            signals,
+            diagnostics: d,
+        }
     }
 }
 
@@ -113,7 +170,13 @@ mod tests {
 
     #[test]
     fn exact_affine_inverse_and_invalid_inputs() {
-        for (s, g) in [(0.0, -1.0), (0.25, -0.5), (0.5, 0.0), (0.75, 0.5), (1.0, 1.0)] {
+        for (s, g) in [
+            (0.0, -1.0),
+            (0.25, -0.5),
+            (0.5, 0.0),
+            (0.75, 0.5),
+            (1.0, 1.0),
+        ] {
             assert_eq!(signed_centered_cosine(s), Some(g));
         }
         for s in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
