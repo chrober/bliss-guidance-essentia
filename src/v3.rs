@@ -2,10 +2,10 @@
 //! not its historical v2 wire protocol. No active channel is negotiated.
 use super::{error, handle, manifest, Provider, RESOURCE_KIND};
 use bliss_playlist_guidance_spi::{
-    negotiate_v3_report, validate_v3_score_context, validate_v3_scores,
-    Anchor, GuidanceRequest, GuidanceResponse, GuidanceScope, ResourceDescriptor,
-    V3ChannelDescriptor, V3GuidanceRequest, V3Manifest, V3ResourceConsistency,
-    V3ResourceDescriptor, SPI_VERSION, V3_PROTOCOL_NAME, V3_SPI_VERSION,
+    negotiate_v3_report, validate_v3_score_context, validate_v3_scores, Anchor, GuidanceRequest,
+    GuidanceResponse, GuidanceScope, ResourceDescriptor, V3ChannelDescriptor, V3GuidanceRequest,
+    V3Manifest, V3ResourceConsistency, V3ResourceDescriptor, SPI_VERSION, V3_PROTOCOL_NAME,
+    V3_SPI_VERSION,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -211,7 +211,8 @@ impl Session {
                     self.reset();
                     return refusal(code);
                 }
-                if validate_v3_scores(&request, &result, super::PROVIDER, &BTreeSet::new()).is_err() {
+                if validate_v3_scores(&request, &result, super::PROVIDER, &BTreeSet::new()).is_err()
+                {
                     self.reset();
                     return refusal("INVALID_SHADOW_RESPONSE");
                 }
@@ -236,9 +237,13 @@ mod tests {
 
     #[test]
     fn manifest_is_canonical_and_advertises_no_active_policy() {
-        let m = decode_v3_manifest(&encode(&manifest_v3()).unwrap(), super::super::PROVIDER).unwrap();
+        let m =
+            decode_v3_manifest(&encode(&manifest_v3()).unwrap(), super::super::PROVIDER).unwrap();
         assert_eq!(m.spi_version, 3);
-        assert!(m.channels.iter().all(|c| c.supported_host_policies.is_empty()));
+        assert!(m
+            .channels
+            .iter()
+            .all(|c| c.supported_host_policies.is_empty()));
     }
 
     #[test]
@@ -249,6 +254,9 @@ mod tests {
             access: bliss_playlist_guidance_spi::ResourceAccess::ReadOnly,
             consistency: V3ResourceConsistency::Live,
         };
-        assert_eq!(verify_snapshot(&resource), Err("IMMUTABLE_SNAPSHOT_REQUIRED"));
+        assert_eq!(
+            verify_snapshot(&resource),
+            Err("IMMUTABLE_SNAPSHOT_REQUIRED")
+        );
     }
 }

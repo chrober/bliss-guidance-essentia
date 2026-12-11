@@ -4,9 +4,9 @@
 //! The ONLY emitted guidance list is empty. No playlist or sidecar writes.
 
 use bliss_playlist_guidance_spi::{
-    encode, Anchor, ArtifactDescriptor, Candidate, Capability, ChannelDescriptor,
-    Diagnostics, GuidanceRequest, GuidanceResponse, GuidanceScope, Manifest, ResourceAccess,
-    ResourceDescriptor, ScoreContext, PROTOCOL_NAME, SPI_VERSION,
+    encode, Anchor, ArtifactDescriptor, Candidate, Capability, ChannelDescriptor, Diagnostics,
+    GuidanceRequest, GuidanceResponse, GuidanceScope, Manifest, ResourceAccess, ResourceDescriptor,
+    ScoreContext, PROTOCOL_NAME, SPI_VERSION,
 };
 mod v3;
 use essentia_feature_store::inspect;
@@ -707,10 +707,7 @@ mod tests {
 
     #[test]
     fn canonical_manifest_never_advertises_active_policy() {
-        let r = handle(
-            &mut Provider::default(),
-            describe_request(2),
-        );
+        let r = handle(&mut Provider::default(), describe_request(2));
         let GuidanceResponse::Manifest(m) = r else {
             panic!("manifest")
         };
