@@ -342,39 +342,50 @@ fn generation_identity_coverage_is_explicit_and_never_scores_denied_head() {
     let mut doc: Value = serde_json::from_slice(&fs::read(&artifact).unwrap()).unwrap();
     let rows = doc["tracks"].as_array_mut().unwrap();
     for row in rows.iter_mut() {
-        row["allowed_models"] = if row["track_id"] == "b" { json!([]) } else { json!(["genre"]) };
+        row["allowed_models"] = if row["track_id"] == "b" {
+            json!([])
+        } else {
+            json!(["genre"])
+        };
     }
     for i in 0..520 {
         rows.push(json!({"track_id":format!("extra-{i}"),"track_file":format!("extra-{i}"),"allowed_models":[]}));
     }
     let bytes = serde_json::to_vec(&doc).unwrap();
     fs::write(&artifact, &bytes).unwrap();
-    prep["artifacts"][0]["sha256"] = json!(format!("{:x}",Sha256::digest(&bytes)));
+    prep["artifacts"][0]["sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
     prep["options"] = json!({"experimental_guidance_opt_in":true,"experimental_preview_opt_in":true,"genre_model_key":"fixture-model","large_snapshot_opt_in":true,"verified_head_coverage_opt_in":true});
-    prep["selected_channels"] = json!([{"channel":"essentia_genre","policy":"bounded_influence","weight":0.2}]);
+    prep["selected_channels"] =
+        json!([{"channel":"essentia_genre","policy":"bounded_influence","weight":0.2}]);
     let mut p = Process::new();
     p.describe();
     let mut no_mode = prep.clone();
     no_mode["options"]["verified_head_coverage_opt_in"] = json!(false);
-    assert_eq!(p.exchange(&no_mode)["type"],"error");
-    assert_eq!(p.exchange(&prep)["type"],"prepared");
-    let r = p.exchange(&score(&["a","b","extra-1"]));
-    assert_eq!(r["signals"].as_array().unwrap().len(),1);
-    assert_eq!(r["signals"][0]["candidate_id"],"a");
-    assert_eq!(r["signals"][0]["confidence"],1.0);
+    assert_eq!(p.exchange(&no_mode)["type"], "error");
+    assert_eq!(p.exchange(&prep)["type"], "prepared");
+    let r = p.exchange(&score(&["a", "b", "extra-1"]));
+    assert_eq!(r["signals"].as_array().unwrap().len(), 1);
+    assert_eq!(r["signals"][0]["candidate_id"], "a");
+    assert_eq!(r["signals"][0]["confidence"], 1.0);
     // A mapped anchor can be unavailable even though its actual row exists.
     doc["tracks"][0]["allowed_models"] = json!([]);
     let bytes = serde_json::to_vec(&doc).unwrap();
     fs::write(&artifact, &bytes).unwrap();
-    prep["artifacts"][0]["sha256"] = json!(format!("{:x}",Sha256::digest(&bytes)));
-    assert_eq!(p.exchange(&prep)["type"],"prepared");
-    assert_eq!(p.exchange(&score(&["a"]))["signals"],json!([]));
+    prep["artifacts"][0]["sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
+    assert_eq!(p.exchange(&prep)["type"], "prepared");
+    assert_eq!(p.exchange(&score(&["a"]))["signals"], json!([]));
     // Missing coverage declarations fail closed.
-    doc["tracks"][0].as_object_mut().unwrap().remove("allowed_models");
+    doc["tracks"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("allowed_models");
     let bytes = serde_json::to_vec(&doc).unwrap();
     fs::write(&artifact, &bytes).unwrap();
-    prep["artifacts"][0]["sha256"] = json!(format!("{:x}",Sha256::digest(&bytes)));
-    assert_eq!(p.exchange(&prep)["code"],"EXPLICIT_HEAD_COVERAGE_REQUIRED_OR_UNEXPECTED");
-    assert_eq!(p.exchange(&score(&["a"]))["type"],"error");
+    prep["artifacts"][0]["sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
+    assert_eq!(
+        p.exchange(&prep)["code"],
+        "EXPLICIT_HEAD_COVERAGE_REQUIRED_OR_UNEXPECTED"
+    );
+    assert_eq!(p.exchange(&score(&["a"]))["type"], "error");
     p.close();
 }

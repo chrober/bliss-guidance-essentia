@@ -74,7 +74,12 @@ impl Active {
             Some(value) => value.as_bool().ok_or("INVALID_HEAD_COVERAGE_OPT_IN")?,
             None => false,
         };
-        if strict_coverage && options.get("large_snapshot_opt_in").and_then(Value::as_bool) != Some(true) {
+        if strict_coverage
+            && options
+                .get("large_snapshot_opt_in")
+                .and_then(Value::as_bool)
+                != Some(true)
+        {
             return Err("GENERATION_SNAPSHOT_OPT_IN_REQUIRED");
         }
         let mut heads = BTreeMap::new();
@@ -167,7 +172,11 @@ impl Active {
                 .experimental_channel
                 .as_ref()
                 .expect("active head channel");
-            let mut keys: Vec<String> = anchor_ids.iter().filter(|id| !head.denied_model_ids.contains(*id)).map(|id| head.keys[id].clone()).collect();
+            let mut keys: Vec<String> = anchor_ids
+                .iter()
+                .filter(|id| !head.denied_model_ids.contains(*id))
+                .map(|id| head.keys[id].clone())
+                .collect();
             let anchor_count = keys.len();
             if anchor_count == 0 {
                 unavailable += n;

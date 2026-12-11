@@ -147,7 +147,10 @@ fn one_resource<'a>(
     Ok(&resources[0])
 }
 
-fn verified_artifact(artifact: &ArtifactDescriptor, limit: u64) -> Result<ExactKeyArtifact, &'static str> {
+fn verified_artifact(
+    artifact: &ArtifactDescriptor,
+    limit: u64,
+) -> Result<ExactKeyArtifact, &'static str> {
     if artifact.sha256.len() != 64
         || !artifact
             .sha256
@@ -224,8 +227,16 @@ fn prepare_with_identity_policy(
         None => false,
     };
     let resource = one_resource(&resources)?;
-    let identity_limit = if strict_coverage { MAX_GENERATION_IDENTITIES } else { MAX_IDENTITIES };
-    let artifact_limit = if strict_coverage { MAX_GENERATION_ARTIFACT_BYTES } else { MAX_ARTIFACT_BYTES };
+    let identity_limit = if strict_coverage {
+        MAX_GENERATION_IDENTITIES
+    } else {
+        MAX_IDENTITIES
+    };
+    let artifact_limit = if strict_coverage {
+        MAX_GENERATION_ARTIFACT_BYTES
+    } else {
+        MAX_ARTIFACT_BYTES
+    };
     let artifact = verified_artifact(one_artifact(&artifacts)?, artifact_limit)?;
     if artifact.schema != IDENTITY_KIND
         || artifact.schema_version != 1
@@ -244,7 +255,10 @@ fn prepare_with_identity_policy(
         match (strict_coverage, &row.allowed_models) {
             (true, Some(models)) => {
                 let mut unique = HashSet::new();
-                if models.iter().any(|id| !matches!(id.as_str(), "genre" | "moodtheme") || !unique.insert(id)) {
+                if models
+                    .iter()
+                    .any(|id| !matches!(id.as_str(), "genre" | "moodtheme") || !unique.insert(id))
+                {
                     return Err("INVALID_HEAD_COVERAGE");
                 }
                 if !models.iter().any(|id| id == model_id) {
