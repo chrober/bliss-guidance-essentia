@@ -1,0 +1,34 @@
+name: Offline sidecar native smoke fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/verify_real_sidecar.py'
+      - 'tests/test_verify_real_sidecar.py'
+      - '.github/workflows/real-sidecar-smoke.yml'
+      - 'src/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            binary: target/debug/bliss-guidance-essentia
+          - os: windows-latest
+            binary: target/debug/bliss-guidance-essentia.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - name: Test actual native process and closed SQLite fixtures
+        env:
+          ESSENTIA_NATIVE_SMOKE_BIN: ${{ matrix.binary }}
+        run: python tests/test_verify_real_sidecar.py
