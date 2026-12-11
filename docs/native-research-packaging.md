@@ -9,3 +9,7 @@ Bootstrap: if Cargo.lock is not tracked, CI prints a generated lockfile between 
 ## ARM child-process qualification
 
 Initial locked run [48777511153](https://github.com/chrober/bliss-guidance-essentia/actions/runs/48777511153): native x86_64 Linux/Windows builds/tests, source/notice archive and offline check passed. Both ARM release builds and 15 unit tests per target passed; all six JSONL tests failed when the emulated test process attempted to execute the ARM provider as a child (shell syntax/empty reply). Cross v0.2.5 /linux-runner uses explicit user-mode QEMU, and its target images set QEMU_LD_PREFIX for the target sysroot. Register host-kernel binfmt handlers with fixed interpreter (F flag) for nested exec via docker/setup-qemu-action; verify registration before testing. Reference: https://github.com/cross-rs/cross/wiki/FAQ#exec-format-error . Keep all real child-process tests mandatory, no skipping or substitution with host binaries. This is a CI-only change, not a physical Pi or OS ABI qualification. QEMU action image follows the action default; a later release should pin/audit the full emulation and compiler image chain.
+
+## Dependency inventory follow-up
+
+See [native distribution inventory review](native-distribution-inventory-2026-12-11.md). Paired binary/source staging and a locked inventory gate are implemented; binary uploads remain disabled.

@@ -9,6 +9,7 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'scripts/**'
+      - 'third-party-licenses/**'
   workflow_dispatch:
 
 permissions:
@@ -74,7 +75,8 @@ jobs:
           mkdir source-assets
           python scripts/build_source_archive.py --repo . --commit "$(git rev-parse HEAD)" --output source-assets/bliss-guidance-essentia-source.tar.gz
           python scripts/build_license_bundle.py source-assets/bliss-guidance-essentia-source.tar.gz source-assets/bliss-guidance-essentia-third-party-licenses.zip
-          (cd source-assets && sha256sum *.tar.gz *.zip > SHA256SUMS)
+          python scripts/verify_distribution_inventory.py --source source-assets/bliss-guidance-essentia-source.tar.gz --notices source-assets/bliss-guidance-essentia-third-party-licenses.zip --commit "$(git rev-parse HEAD)" > source-assets/DISTRIBUTION-INVENTORY.json
+          (cd source-assets && sha256sum *.tar.gz *.zip DISTRIBUTION-INVENTORY.json > SHA256SUMS)
           mkdir offline-check
           tar -xzf source-assets/bliss-guidance-essentia-source.tar.gz -C offline-check
           (cd offline-check/source && CARGO_HOME="$RUNNER_TEMP/empty-cargo" cargo check --locked --offline)
@@ -170,6 +172,16 @@ jobs:
             cargo test --release --locked --target "$TARGET" --all-targets
             "target/$TARGET/release/${{ matrix.binary }}" version --json
           fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: bliss-guidance-essentia-source
+          path: paired-source
+      - name: Verify matching source and notices for this binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd paired-source && sha256sum --check SHA256SUMS)
+          python scripts/verify_distribution_inventory.py --source paired-source/bliss-guidance-essentia-source.tar.gz --notices paired-source/bliss-guidance-essentia-third-party-licenses.zip --commit "$(git rev-parse HEAD)"
       - name: Stage native binary with provenance
         shell: bash
         env:
@@ -184,7 +196,13 @@ jobs:
           cp LICENSE dist/LICENSE
           printf 'Research only; not a production release.\nCommit: %s\nTarget: %s\nSPI: 3\nSource and notices: bliss-guidance-essentia-source artifact in this run.\n' "$(git rev-parse HEAD)" "$TARGET" > dist/BUILD-PROVENANCE.txt
           rustc --version --verbose >> dist/BUILD-PROVENANCE.txt
+          cp paired-source/*.tar.gz paired-source/*.zip paired-source/DISTRIBUTION-INVENTORY.json dist/
           (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
+          # Record actual ELF dependencies and required glibc symbol versions.
+          if [[ "$TARGET" == *linux* ]]; then
+            readelf -h -l -d -V "dist/$ASSET" > dist/ELF-ABI.txt
+          fi
+          (cd dist && sha256sum "$ASSET" "$ASSET.sha256" LICENSE BUILD-PROVENANCE.txt *.tar.gz *.zip DISTRIBUTION-INVENTORY.json > SHA256SUMS)
       # No GitHub releases, tags, extension feed updates or deployment.
       # Keep binaries in runner staging until the distribution audit permits upload.
       - name: Verify staged research asset
@@ -192,3 +210,4 @@ jobs:
         run: |
           cd dist
           sha256sum --check "${{ matrix.asset }}.sha256"
+          sha256sum --check SHA256SUMS
