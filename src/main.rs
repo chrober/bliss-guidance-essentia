@@ -24,6 +24,8 @@ const IDENTITY_KIND: &str = "essentia-exact-track-keys-v1";
 const RESOURCE_KIND: &str = "essentia-feature-sqlite-v3";
 const MAX_ARTIFACT_BYTES: u64 = 256 * 1024;
 const MAX_IDENTITIES: usize = 512;
+const MAX_GENERATION_IDENTITIES: usize = 4096;
+const MAX_GENERATION_ARTIFACT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_CANDIDATES: usize = 50;
 const MAX_LINE_BYTES: usize = 1024 * 1024;
 
@@ -47,6 +49,8 @@ struct ExactKey {
     source_url: Option<String>,
     #[serde(default)]
     lms_urlmd5: Option<String>,
+    #[serde(default)]
+    allowed_models: Option<Vec<String>>,
 }
 
 struct Prepared {
@@ -57,6 +61,7 @@ struct Prepared {
     experimental_preview_opt_in: bool,
     keys: HashMap<String, String>,
     anchors: HashSet<String>,
+    denied_model_ids: HashSet<String>,
     requests: u64,
     experimental_channel: Option<String>,
 }
@@ -142,7 +147,10 @@ fn one_resource<'a>(
     Ok(&resources[0])
 }
 
-fn verified_artifact(artifact: &ArtifactDescriptor) -> Result<ExactKeyArtifact, &'static str> {
+fn verified_artifact(
+    artifact: &ArtifactDescriptor,
+    limit: u64,
+) -> Result<ExactKeyArtifact, &'static str> {
     if artifact.sha256.len() != 64
         || !artifact
             .sha256
@@ -152,16 +160,16 @@ fn verified_artifact(artifact: &ArtifactDescriptor) -> Result<ExactKeyArtifact, 
         return Err("INVALID_ARTIFACT_FINGERPRINT");
     }
     let metadata = fs::metadata(&artifact.path).map_err(|_| "ARTIFACT_UNAVAILABLE")?;
-    if !metadata.is_file() || metadata.len() > MAX_ARTIFACT_BYTES {
+    if !metadata.is_file() || metadata.len() > limit {
         return Err("ARTIFACT_TOO_LARGE_OR_INVALID");
     }
     // Read through a hard cap even if the file changes after metadata() (TOCTOU).
     let file = fs::File::open(&artifact.path).map_err(|_| "ARTIFACT_UNAVAILABLE")?;
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(MAX_ARTIFACT_BYTES + 1)
+    file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "ARTIFACT_UNAVAILABLE")?;
-    if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
+    if bytes.len() as u64 > limit {
         return Err("ARTIFACT_TOO_LARGE_OR_INVALID");
     }
     if format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256 {
@@ -176,6 +184,17 @@ fn prepare(
     artifacts: Vec<ArtifactDescriptor>,
     resources: Vec<ResourceDescriptor>,
     anchors: Vec<Anchor>,
+) -> Result<Prepared, &'static str> {
+    prepare_with_identity_policy(job_id, options, artifacts, resources, anchors, false)
+}
+
+fn prepare_with_identity_policy(
+    job_id: String,
+    options: Value,
+    artifacts: Vec<ArtifactDescriptor>,
+    resources: Vec<ResourceDescriptor>,
+    anchors: Vec<Anchor>,
+    strict_coverage: bool,
 ) -> Result<Prepared, &'static str> {
     let options = options.as_object().ok_or("INVALID_PREPARE_OPTIONS")?;
     if !options.keys().all(|k| {
@@ -208,20 +227,47 @@ fn prepare(
         None => false,
     };
     let resource = one_resource(&resources)?;
-    let artifact = verified_artifact(one_artifact(&artifacts)?)?;
+    let identity_limit = if strict_coverage {
+        MAX_GENERATION_IDENTITIES
+    } else {
+        MAX_IDENTITIES
+    };
+    let artifact_limit = if strict_coverage {
+        MAX_GENERATION_ARTIFACT_BYTES
+    } else {
+        MAX_ARTIFACT_BYTES
+    };
+    let artifact = verified_artifact(one_artifact(&artifacts)?, artifact_limit)?;
     if artifact.schema != IDENTITY_KIND
         || artifact.schema_version != 1
         || artifact.job_id != job_id
-        || !(1..=MAX_IDENTITIES).contains(&artifact.tracks.len())
+        || !(1..=identity_limit).contains(&artifact.tracks.len())
         || anchors.is_empty()
         || anchors.len() > MAX_IDENTITIES
     {
         return Err("UNTRUSTED_OR_INCOMPLETE_IDENTITY_COHORT");
     }
     let mut keys = HashMap::new();
+    let mut denied_model_ids = HashSet::new();
     let mut feature_keys = HashSet::new();
     let mut host_route_sources = HashMap::<String, (String, String)>::new();
     for row in artifact.tracks {
+        match (strict_coverage, &row.allowed_models) {
+            (true, Some(models)) => {
+                let mut unique = HashSet::new();
+                if models
+                    .iter()
+                    .any(|id| !matches!(id.as_str(), "genre" | "moodtheme") || !unique.insert(id))
+                {
+                    return Err("INVALID_HEAD_COVERAGE");
+                }
+                if !models.iter().any(|id| id == model_id) {
+                    denied_model_ids.insert(row.track_id.clone());
+                }
+            }
+            (false, None) => (),
+            _ => return Err("EXPLICIT_HEAD_COVERAGE_REQUIRED_OR_UNEXPECTED"),
+        }
         if row.track_id.is_empty()
             || row.track_file.is_empty()
             || row.track_id.contains('\0')
@@ -292,6 +338,7 @@ fn prepare(
         experimental_preview_opt_in: optin,
         keys,
         anchors: anchor_ids,
+        denied_model_ids,
         requests: 0,
         experimental_channel: None,
     })

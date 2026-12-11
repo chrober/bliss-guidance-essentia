@@ -1,5 +1,5 @@
 //! Explicit experimental provider scoring, no distribution fitting.
-use super::{diagnostics, neutral, prepare, Prepared, PROVIDER};
+use super::{diagnostics, neutral, prepare_with_identity_policy, Prepared, PROVIDER};
 use essentia_feature_store::{ModelLookup, PinnedFeatureReader};
 use essentia_similarity_core::geometric_similarity;
 
@@ -52,6 +52,7 @@ impl Active {
                     | "genre_model_key"
                     | "moodtheme_model_key"
                     | "large_snapshot_opt_in"
+                    | "verified_head_coverage_opt_in"
             )
         }) {
             return Err("UNSUPPORTED_PREPARE_OPTION");
@@ -69,6 +70,18 @@ impl Active {
         {
             return Err("INVALID_LARGE_SNAPSHOT_OPT_IN");
         }
+        let strict_coverage = match options.get("verified_head_coverage_opt_in") {
+            Some(value) => value.as_bool().ok_or("INVALID_HEAD_COVERAGE_OPT_IN")?,
+            None => false,
+        };
+        if strict_coverage
+            && options
+                .get("large_snapshot_opt_in")
+                .and_then(Value::as_bool)
+                != Some(true)
+        {
+            return Err("GENERATION_SNAPSHOT_OPT_IN_REQUIRED");
+        }
         let mut heads = BTreeMap::new();
         for selection in selected {
             let (channel, model, key) = CHANNELS
@@ -79,7 +92,7 @@ impl Active {
                 .get(*key)
                 .and_then(Value::as_str)
                 .ok_or("INVALID_MODEL_FINGERPRINT")?;
-            let mut head = prepare(
+            let mut head = prepare_with_identity_policy(
                 job_id.to_owned(),
                 json!({
                     "model_id":model, "metric":"affine_centered_cosine_v1",
@@ -88,6 +101,7 @@ impl Active {
                 artifacts.to_vec(),
                 resources.to_vec(),
                 anchors.to_vec(),
+                strict_coverage,
             )?;
             head.experimental_channel = Some((*channel).into());
             heads.insert((*channel).into(), head);
@@ -158,7 +172,16 @@ impl Active {
                 .experimental_channel
                 .as_ref()
                 .expect("active head channel");
-            let mut keys: Vec<String> = anchor_ids.iter().map(|id| head.keys[id].clone()).collect();
+            let mut keys: Vec<String> = anchor_ids
+                .iter()
+                .filter(|id| !head.denied_model_ids.contains(*id))
+                .map(|id| head.keys[id].clone())
+                .collect();
+            let anchor_count = keys.len();
+            if anchor_count == 0 {
+                unavailable += n;
+                continue;
+            }
             let mut admitted = Vec::new();
             for candidate in &candidates {
                 let Some(key) = head.keys.get(&candidate.candidate_id) else {
@@ -169,6 +192,7 @@ impl Active {
                     .database_file
                     .as_ref()
                     .is_some_and(|host_key| host_key != key)
+                    || head.denied_model_ids.contains(&candidate.candidate_id)
                     || anchor_ids.binary_search(&candidate.candidate_id).is_ok()
                 {
                     unavailable += 1;
@@ -191,11 +215,11 @@ impl Active {
                 unavailable += admitted.len();
                 continue;
             }
-            let anchors: Vec<_> = rows[..anchor_ids.len()]
+            let anchors: Vec<_> = rows[..anchor_count]
                 .iter()
                 .filter_map(|row| row.models.get(&head.model_id).and_then(|m| usable(head, m)))
                 .collect();
-            for (candidate, row) in admitted.into_iter().zip(&rows[anchor_ids.len()..]) {
+            for (candidate, row) in admitted.into_iter().zip(&rows[anchor_count..]) {
                 let Some((vector, labels)) =
                     row.models.get(&head.model_id).and_then(|m| usable(head, m))
                 else {
