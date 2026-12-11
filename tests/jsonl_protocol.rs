@@ -1,99 +1,145 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! End-to-end native JSONL process tests (not only an in-process handler).
-use bliss_playlist_guidance_spi::{decode_response, GuidanceResponse, PROTOCOL_NAME, SPI_VERSION};
-use std::io::Write;
-use std::process::{Command, Output, Stdio};
+use bliss_playlist_guidance_spi::{decode_v3_manifest, decode_response, GuidanceResponse};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-fn exchange(lines: &[&str]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_bliss-guidance-essentia"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("native executable should spawn");
-    {
-        let mut stdin = child.stdin.take().unwrap();
-        for line in lines {
-            writeln!(stdin, "{line}").unwrap();
-        }
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+struct Fixture {
+    dir: PathBuf,
+    db: PathBuf,
+    prepare: Value,
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
     }
-    child
-        .wait_with_output()
-        .expect("native process should exit")
+}
+fn fixture() -> Fixture {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("essentia-v3-{}-{stamp}-{serial}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let db = dir.join("features.sqlite");
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch("PRAGMA user_version=3;
+        CREATE TABLE feature_models(model_key TEXT PRIMARY KEY, preprocessing_version TEXT, aggregation TEXT, classes_json TEXT, validated_against_essentia INTEGER);
+        CREATE TABLE feature_tracks(track_file TEXT, model_id TEXT, capability TEXT, model_key TEXT, scores_f32_le BLOB, PRIMARY KEY(track_file,model_id));").unwrap();
+    let labels: Vec<_> = (0..87).map(|i| format!("label{i}")).collect();
+    conn.execute("INSERT INTO feature_models VALUES ('fixture-model','pre-v1','mean',?1,0)", [serde_json::to_string(&labels).unwrap()]).unwrap();
+    for (i,key) in ["seed","a","b"].iter().enumerate() {
+        let bytes: Vec<u8> = (0..87).flat_map(|j| (((j+i*3)%87) as f32/100.0).to_le_bytes()).collect();
+        conn.execute("INSERT INTO feature_tracks VALUES (?1,'genre','genre','fixture-model',?2)", params![key,bytes]).unwrap();
+    }
+    drop(conn);
+    let artifact = dir.join("identities.json");
+    let bytes = serde_json::to_vec(&json!({"schema":"essentia-exact-track-keys-v1","schema_version":1,"job_id":"test","tracks":[{"track_id":"seed","track_file":"seed"},{"track_id":"a","track_file":"a"},{"track_id":"b","track_file":"b"}]})).unwrap();
+    fs::write(&artifact, &bytes).unwrap();
+    let prepare = json!({"type":"prepare","spi_version":3,"job_id":"test","options":{"model_id":"genre","metric":"affine_centered_cosine_v1","expected_model_key":"fixture-model","experimental_preview_opt_in":true},"artifacts":[{"kind":"essentia-exact-track-keys-v1","path":artifact,"sha256":format!("{:x}",Sha256::digest(bytes))}],"resources":[{"kind":"essentia-feature-sqlite-v3","path":db,"access":"read_only","consistency":{"kind":"snapshot","generation":format!("sha256:{:x}",Sha256::digest(fs::read(&db).unwrap()))}}],"anchors":[{"anchor_id":"seed","candidate_id":"seed"}],"selected_channels":[]});
+    Fixture {dir,db,prepare}
+}
+
+struct Process {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+impl Process {
+    fn new() -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bliss-guidance-essentia")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Self {child,input,output}
+    }
+    fn exchange(&mut self, value: &Value) -> Value {
+        writeln!(self.input, "{value}").unwrap();
+        self.input.flush().unwrap();
+        let mut line = String::new();
+        assert!(self.output.read_line(&mut line).unwrap()>0);
+        serde_json::from_str(&line).unwrap()
+    }
+    fn describe(&mut self) {
+        let m = self.exchange(&json!({"type":"describe","spi_version":3,"protocol":"bliss-guidance-jsonl-v3","supported_scopes":["global"],"supported_host_policies":["bounded_influence"],"preparation_capabilities":[]}));
+        let manifest = decode_v3_manifest(&m.to_string(),"essentia-guidance").unwrap();
+        assert!(manifest.channels.iter().all(|c|c.supported_host_policies.is_empty()));
+    }
+    fn close(mut self) {
+        let v = self.exchange(&json!({"type":"close","spi_version":3}));
+        assert!(matches!(decode_response(&v.to_string()).unwrap(), GuidanceResponse::Closed {..}));
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+fn score(ids: &[&str]) -> Value {
+    json!({"type":"score","spi_version":3,"request_id":"r","context":{"scope":"global","context_track_ids":["seed"]},"candidates":ids.iter().map(|id|json!({"candidate_id":id})).collect::<Vec<_>>()})
+}
+#[test]
+fn actual_v3_session_repeated_and_singleton_batches_are_neutral() {
+    let f = fixture();
+    let original = fs::read(&f.db).unwrap();
+    let mut p = Process::new();
+    assert_eq!(p.exchange(&json!({"type":"describe","spi_version":2}))["type"],"error");
+    assert_eq!(p.exchange(&score(&["a"]))["type"],"error");
+    p.describe();
+    assert_eq!(p.exchange(&f.prepare)["type"],"prepared");
+    for ids in [&["a","b"][..], &["b"][..], &["a"][..]] {
+        let r = p.exchange(&score(ids));
+        assert_eq!(r["type"],"scores");
+        assert_eq!(r["signals"],json!([]));
+        assert_eq!(r["diagnostics"]["state"],"shadow_evaluated_no_active_signals");
+    }
+    let r = p.exchange(&score(&["missing"]));
+    assert_eq!(r["diagnostics"]["state"],"neutral_fallback");
+    let mut wrong = score(&["a"]);
+    wrong["context"]["context_track_ids"] = json!(["unprepared"]);
+    assert_eq!(p.exchange(&wrong)["type"],"error");
+    p.close();
+    assert_eq!(fs::read(&f.db).unwrap(),original);
 }
 
 #[test]
-fn actual_describe_and_close_are_wire_compatible() {
-    let result = exchange(&[
-        r#"{"type":"describe","spi_version":2}"#,
-        r#"{"type":"close","spi_version":2}"#,
-    ]);
-    assert!(result.status.success());
-    assert!(result.stderr.is_empty());
-    let stdout = String::from_utf8(result.stdout).unwrap();
-    let replies = stdout
-        .lines()
-        .map(|line| decode_response(line).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(replies.len(), 2);
-    match &replies[0] {
-        GuidanceResponse::Manifest(manifest) => {
-            assert_eq!(manifest.spi_version, SPI_VERSION);
-            assert_eq!(manifest.protocol, PROTOCOL_NAME);
-            assert_eq!(manifest.provider_id, "essentia-guidance");
-            assert!(manifest
-                .channels
-                .iter()
-                .all(|channel| channel.supported_host_policies.is_empty()));
-        }
-        other => panic!("expected real Manifest, got {other:?}"),
-    }
-    assert!(
-        matches!(&replies[1], GuidanceResponse::Closed{provider_id} if provider_id=="essentia-guidance")
-    );
+fn active_selection_and_failed_prepare_clear_prior_state() {
+    let f = fixture();
+    let mut p = Process::new();
+    p.describe();
+    assert_eq!(p.exchange(&f.prepare)["type"],"prepared");
+    let mut active = f.prepare.clone();
+    active["selected_channels"] = json!([{"channel":"essentia_experimental_shadow","policy":"bounded_influence","weight":0.0}]);
+    assert_eq!(p.exchange(&active)["type"],"error");
+    assert_eq!(p.exchange(&score(&["a"]))["type"],"error");
+    let mut live = f.prepare.clone();
+    live["resources"][0]["consistency"] = json!({"kind":"live"});
+    assert_eq!(p.exchange(&live)["code"],"IMMUTABLE_SNAPSHOT_REQUIRED");
+    assert_eq!(p.exchange(&f.prepare)["type"],"prepared");
+    let mut invalid = f.prepare.clone();
+    invalid["artifacts"][0]["sha256"] = json!("0".repeat(64));
+    assert_eq!(p.exchange(&invalid)["code"],"ARTIFACT_SHA256_MISMATCH");
+    assert_eq!(p.exchange(&score(&["a"]))["type"],"error");
+    p.close();
 }
 
 #[test]
-fn actual_unprepared_score_is_neutral_without_candidate_leak() {
-    let result = exchange(&[
-        r#"{"type":"score","spi_version":2,"request_id":"fixture-request","context":{"scope":"global","context_track_ids":["fake-anchor"]},"candidates":[{"candidate_id":"fixture-hidden-song-1"},{"candidate_id":"fixture-hidden-song-2"}]}"#,
-        r#"{"type":"close","spi_version":2}"#,
-    ]);
-    assert!(result.status.success());
-    let stdout = String::from_utf8(result.stdout).unwrap();
-    assert!(!stdout.contains("fixture-hidden-song"));
-    let first = decode_response(stdout.lines().next().unwrap()).unwrap();
-    match first {
-        GuidanceResponse::Scores {
-            signals,
-            request_id,
-            diagnostics,
-            ..
-        } => {
-            assert!(signals.is_empty());
-            assert_eq!(request_id, "fixture-request");
-            assert_eq!(diagnostics.state.as_deref(), Some("neutral_fallback"));
-        }
-        other => panic!("expected neutral Scores, got {other:?}"),
-    }
-}
-
-#[test]
-fn malformed_line_is_bounded_error_and_following_describe_still_works() {
-    let result = exchange(&[
-        r#"{"type":"prepare","spi_version":2,"random_private_path":"/fake/not-logged"}"#,
-        r#"{"type":"describe","spi_version":2}"#,
-        r#"{"type":"close","spi_version":2}"#,
-    ]);
-    assert!(result.status.success());
-    let stdout = String::from_utf8(result.stdout).unwrap();
-    assert!(!stdout.contains("/fake/not-logged"));
-    let replies = stdout
-        .lines()
-        .map(|line| decode_response(line).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(replies.len(), 3);
-    assert!(matches!(&replies[0], GuidanceResponse::Error { .. }));
-    assert!(matches!(&replies[1], GuidanceResponse::Manifest(_)));
-    assert!(matches!(&replies[2], GuidanceResponse::Closed { .. }));
+fn mutated_snapshot_refuses_scoring_and_clears_state() {
+    let f = fixture();
+    let mut p = Process::new();
+    p.describe();
+    assert_eq!(p.exchange(&f.prepare)["type"],"prepared");
+    let conn = Connection::open(&f.db).unwrap();
+    conn.execute("UPDATE feature_models SET validated_against_essentia=1",[]).unwrap();
+    drop(conn);
+    assert_eq!(p.exchange(&score(&["a"]))["code"],"SNAPSHOT_GENERATION_MISMATCH");
+    assert_eq!(p.exchange(&score(&["a"]))["type"],"error");
+    p.close();
 }
