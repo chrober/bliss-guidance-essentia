@@ -1,4 +1,6 @@
-# Bliss Guidance: Essentia (native SPI v2 provider)
+# Native Essentia Guidance provider
+
+**Current stacked branch: SPI v3 passive migration.** See [v3 migration and reference audit](docs/spi-v3-passive-migration-2026-12-11.md). The historical v2 description below applies to the parent draft, not the current executable wire contract. No active channels or normal host availability.
 
 ## SPI-only Lyrion host boundary (31 October 2026)
 

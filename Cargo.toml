@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
-description = "Research-only Essentia similarity shadow provider for Bliss Guidance SPI v2"
+description = "Research-only Essentia similarity shadow provider for Bliss Guidance SPI v3"
 
 [dependencies]
-bliss-playlist-guidance-spi = { git = "https://github.com/chrober/bliss-playlist-guidance-spi", rev = "3eb3af8808b7a816b1de8f2b992d378656725b44" }
+bliss-playlist-guidance-spi = { git = "https://github.com/chrober/bliss-playlist-guidance-spi", rev = "351e6a76c392bd7bee9967e0641e552383aaa817" }
 essentia-similarity-core = { git = "https://github.com/chrober/essentia-similarity", rev = "a59bcbb28070b15ad066fc443243db9306c246d6" }
 essentia-feature-store = { git = "https://github.com/chrober/essentia-similarity", rev = "a59bcbb28070b15ad066fc443243db9306c246d6" }
 serde = { version = "1.0", features = ["derive"] }

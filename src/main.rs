@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Native SPI v2 process, deliberately shadow-neutral until the actual
+//! Native SPI v3 process, deliberately shadow-neutral until the actual
 //! General Metric and human listening-quality gate are independently passed.
 //! The ONLY emitted guidance list is empty. No playlist or sidecar writes.
 
 use bliss_playlist_guidance_spi::{
-    decode_request, encode, Anchor, ArtifactDescriptor, Candidate, Capability, ChannelDescriptor,
-    Diagnostics, GuidanceRequest, GuidanceResponse, GuidanceScope, Manifest, ResourceAccess,
-    ResourceDescriptor, ScoreContext, PROTOCOL_NAME, SPI_VERSION,
+    encode, Anchor, ArtifactDescriptor, Candidate, Capability, ChannelDescriptor, Diagnostics,
+    GuidanceRequest, GuidanceResponse, GuidanceScope, Manifest, ResourceAccess, ResourceDescriptor,
+    ScoreContext, PROTOCOL_NAME, SPI_VERSION,
 };
+mod v3;
 use essentia_feature_store::inspect;
 use essentia_similarity_core::{geometric_similarity, Metric};
 use serde::Deserialize;
@@ -332,7 +333,7 @@ fn score(
             requests,
         );
     }
-    if !(2..=MAX_CANDIDATES).contains(&n) {
+    if !(1..=MAX_CANDIDATES).contains(&n) {
         return neutral(request_id, "BOUNDED_CANDIDATE_BATCH_REQUIRED", n, requests);
     }
     let mut seen = HashSet::new();
@@ -422,7 +423,7 @@ fn score(
 
 fn handle(provider: &mut Provider, request: GuidanceRequest) -> GuidanceResponse {
     match request {
-        GuidanceRequest::Describe { spi_version } => {
+        GuidanceRequest::Describe { spi_version, .. } => {
             if spi_version == SPI_VERSION {
                 GuidanceResponse::Manifest(manifest())
             } else {
@@ -480,7 +481,7 @@ fn handle(provider: &mut Provider, request: GuidanceRequest) -> GuidanceResponse
 }
 
 fn run() -> io::Result<()> {
-    let mut provider = Provider::default();
+    let mut session = v3::Session::default();
     let stdin = io::stdin();
     let mut out = io::BufWriter::new(io::stdout().lock());
     // Prevent an arbitrarily large line from being accepted as provider input.
@@ -506,14 +507,14 @@ fn run() -> io::Result<()> {
         }
         let response = match std::str::from_utf8(&buf)
             .ok()
-            .and_then(|line| decode_request(line).ok())
+            .and_then(|line| bliss_playlist_guidance_spi::decode_v3_request(line).ok())
         {
-            Some(request) => handle(&mut provider, request),
-            None => error("INVALID_SPI_REQUEST"),
+            Some(request) => session.handle(request),
+            None => session.invalid_request(),
         };
         writeln!(out, "{}", encode(&response).unwrap())?;
         out.flush()?;
-        if matches!(response, GuidanceResponse::Closed { .. }) {
+        if response["type"] == "closed" {
             break;
         }
     }
@@ -532,7 +533,7 @@ fn main() {
             json!({
                 "schema_version":1,"program":"bliss-guidance-essentia",
                 "version":env!("CARGO_PKG_VERSION"),"provider_id":PROVIDER,
-                "spi_version":SPI_VERSION,"mode":"shadow_only"
+                "spi_version":bliss_playlist_guidance_spi::V3_SPI_VERSION,"mode":"shadow_only"
             })
         );
         return;
@@ -549,9 +550,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bliss_playlist_guidance_spi::{Anchor, GuidanceScope, ResourceAccess};
+    use bliss_playlist_guidance_spi::{decode_request, Anchor, GuidanceScope, ResourceAccess};
+
+    fn describe_request(spi_version: u16) -> GuidanceRequest {
+        GuidanceRequest::Describe {
+            spi_version,
+            protocol: None,
+            supported_scopes: None,
+            supported_host_policies: None,
+            preparation_capabilities: None,
+        }
+    }
     use rusqlite::{params, Connection};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
     struct Fixture {
         directory: PathBuf,
@@ -581,8 +594,9 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        let serial = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
         let directory = std::env::temp_dir().join(format!(
-            "essentia-spi-fixture-{}-{stamp}",
+            "essentia-spi-fixture-{}-{stamp}-{serial}",
             std::process::id()
         ));
         fs::create_dir(&directory).unwrap();
@@ -693,10 +707,7 @@ mod tests {
 
     #[test]
     fn canonical_manifest_never_advertises_active_policy() {
-        let r = handle(
-            &mut Provider::default(),
-            GuidanceRequest::Describe { spi_version: 2 },
-        );
+        let r = handle(&mut Provider::default(), describe_request(2));
         let GuidanceResponse::Manifest(m) = r else {
             panic!("manifest")
         };
@@ -708,13 +719,11 @@ mod tests {
     }
     #[test]
     fn correct_jsonl_protocol_roundtrip() {
-        let r = GuidanceRequest::Describe {
-            spi_version: SPI_VERSION,
-        };
+        let r = describe_request(SPI_VERSION);
         let decoded = decode_request(&encode(&r).unwrap()).unwrap();
         assert!(matches!(
             decoded,
-            GuidanceRequest::Describe { spi_version: 2 }
+            GuidanceRequest::Describe { spi_version: 2, .. }
         ));
     }
     #[test]
@@ -881,7 +890,7 @@ mod tests {
     fn unsupported_spi_and_untrusted_resource_are_rejected() {
         let mut p = Provider::default();
         assert!(matches!(
-            handle(&mut p, GuidanceRequest::Describe { spi_version: 1 }),
+            handle(&mut p, describe_request(1)),
             GuidanceResponse::Error { .. }
         ));
         let mut f = fixture(1);

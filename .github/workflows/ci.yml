@@ -1,4 +1,4 @@
-name: Native Essentia Guidance SPI v2 shadow CI
+name: Native Essentia Guidance SPI v3 shadow CI
 
 on:
   # Every change on an open PR is tested by pull_request, not also by push.
@@ -35,7 +35,7 @@ jobs:
         with:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
-      - name: Test real SPI v2 types, exact artifact, read-only SQLite, neutral safety
+      - name: Test v3 wire, exact artifact, read-only SQLite, neutral safety
         shell: bash
         run: |
           set -euo pipefail
