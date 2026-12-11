@@ -4,7 +4,7 @@
 //! The ONLY emitted guidance list is empty. No playlist or sidecar writes.
 
 use bliss_playlist_guidance_spi::{
-    decode_request, encode, Anchor, ArtifactDescriptor, Candidate, Capability, ChannelDescriptor,
+    encode, Anchor, ArtifactDescriptor, Candidate, Capability, ChannelDescriptor,
     Diagnostics, GuidanceRequest, GuidanceResponse, GuidanceScope, Manifest, ResourceAccess,
     ResourceDescriptor, ScoreContext, PROTOCOL_NAME, SPI_VERSION,
 };
@@ -423,7 +423,7 @@ fn score(
 
 fn handle(provider: &mut Provider, request: GuidanceRequest) -> GuidanceResponse {
     match request {
-        GuidanceRequest::Describe { spi_version } => {
+        GuidanceRequest::Describe { spi_version, .. } => {
             if spi_version == SPI_VERSION {
                 GuidanceResponse::Manifest(manifest())
             } else {
@@ -550,7 +550,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bliss_playlist_guidance_spi::{Anchor, GuidanceScope, ResourceAccess};
+    use bliss_playlist_guidance_spi::{decode_request, Anchor, GuidanceScope, ResourceAccess};
+
+    fn describe_request(spi_version: u16) -> GuidanceRequest {
+        GuidanceRequest::Describe {
+            spi_version,
+            protocol: None,
+            supported_scopes: None,
+            supported_host_policies: None,
+            preparation_capabilities: None,
+        }
+    }
     use rusqlite::{params, Connection};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -699,7 +709,7 @@ mod tests {
     fn canonical_manifest_never_advertises_active_policy() {
         let r = handle(
             &mut Provider::default(),
-            GuidanceRequest::Describe { spi_version: 2 },
+            describe_request(2),
         );
         let GuidanceResponse::Manifest(m) = r else {
             panic!("manifest")
@@ -712,13 +722,11 @@ mod tests {
     }
     #[test]
     fn correct_jsonl_protocol_roundtrip() {
-        let r = GuidanceRequest::Describe {
-            spi_version: SPI_VERSION,
-        };
+        let r = describe_request(SPI_VERSION);
         let decoded = decode_request(&encode(&r).unwrap()).unwrap();
         assert!(matches!(
             decoded,
-            GuidanceRequest::Describe { spi_version: 2 }
+            GuidanceRequest::Describe { spi_version: 2, .. }
         ));
     }
     #[test]
@@ -885,7 +893,7 @@ mod tests {
     fn unsupported_spi_and_untrusted_resource_are_rejected() {
         let mut p = Provider::default();
         assert!(matches!(
-            handle(&mut p, GuidanceRequest::Describe { spi_version: 1 }),
+            handle(&mut p, describe_request(1)),
             GuidanceResponse::Error { .. }
         ));
         let mut f = fixture(1);
