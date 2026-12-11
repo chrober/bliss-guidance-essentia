@@ -6,8 +6,8 @@ use essentia_similarity_core::geometric_similarity;
 const MAX_ACTIVE_CANDIDATES: usize = 200;
 const MAX_ACTIVE_ANCHORS: usize = 32;
 use bliss_playlist_guidance_spi::{
-    Anchor, ArtifactDescriptor, Candidate, GuidanceResponse, GuidanceScope, ResourceDescriptor,
-    GuidanceSignal, ScoreContext, V3ChannelSelection,
+    Anchor, ArtifactDescriptor, Candidate, GuidanceResponse, GuidanceScope, GuidanceSignal,
+    ResourceDescriptor, ScoreContext, V3ChannelSelection,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -63,7 +63,10 @@ impl Active {
         if anchors.is_empty() || anchors.len() > MAX_ACTIVE_ANCHORS {
             return Err("ACTIVE_ANCHOR_LIMIT");
         }
-        if options.get("large_snapshot_opt_in").is_some_and(|v| !v.is_boolean()) {
+        if options
+            .get("large_snapshot_opt_in")
+            .is_some_and(|v| !v.is_boolean())
+        {
             return Err("INVALID_LARGE_SNAPSHOT_OPT_IN");
         }
         let mut heads = BTreeMap::new();
@@ -92,7 +95,11 @@ impl Active {
         let resource = resources.first().ok_or("MISSING_FEATURE_RESOURCE")?;
         let reader = PinnedFeatureReader::open(std::path::Path::new(&resource.path))
             .map_err(|_| "PINNED_FEATURE_READER_UNAVAILABLE")?;
-        Ok(Self { reader, heads, requests: 0 })
+        Ok(Self {
+            reader,
+            heads,
+            requests: 0,
+        })
     }
 
     pub(super) fn score(
@@ -104,26 +111,53 @@ impl Active {
         self.requests += 1;
         let n = candidates.len();
         if !(1..=MAX_ACTIVE_CANDIDATES).contains(&n) {
-            return neutral(request_id, "BOUNDED_CANDIDATE_BATCH_REQUIRED", n, self.requests);
+            return neutral(
+                request_id,
+                "BOUNDED_CANDIDATE_BATCH_REQUIRED",
+                n,
+                self.requests,
+            );
         }
         let mut anchor_ids = context.context_track_ids.clone();
         anchor_ids.sort();
         if context.scope != GuidanceScope::Global
-            || anchor_ids.is_empty() || anchor_ids.len() > MAX_ACTIVE_ANCHORS
+            || anchor_ids.is_empty()
+            || anchor_ids.len() > MAX_ACTIVE_ANCHORS
             || anchor_ids.windows(2).any(|w| w[0] == w[1])
-            || context.left_anchor_id.is_some() || context.right_anchor_id.is_some()
-            || self.heads.values().any(|head| anchor_ids.iter().any(|a| !head.anchors.contains(a))) {
-            return neutral(request_id, "VERIFIED_GLOBAL_ANCHORS_REQUIRED", n, self.requests);
+            || context.left_anchor_id.is_some()
+            || context.right_anchor_id.is_some()
+            || self
+                .heads
+                .values()
+                .any(|head| anchor_ids.iter().any(|a| !head.anchors.contains(a)))
+        {
+            return neutral(
+                request_id,
+                "VERIFIED_GLOBAL_ANCHORS_REQUIRED",
+                n,
+                self.requests,
+            );
         }
         let mut seen = HashSet::new();
-        if candidates.iter().any(|c| c.candidate_id.is_empty() || !seen.insert(&c.candidate_id)) {
-            return neutral(request_id, "DUPLICATE_OR_EMPTY_CANDIDATE_ID", n, self.requests);
+        if candidates
+            .iter()
+            .any(|c| c.candidate_id.is_empty() || !seen.insert(&c.candidate_id))
+        {
+            return neutral(
+                request_id,
+                "DUPLICATE_OR_EMPTY_CANDIDATE_ID",
+                n,
+                self.requests,
+            );
         }
         let mut signals = Vec::new();
         let mut unavailable = 0;
         let mut lookup_batches = 0;
         for head in self.heads.values() {
-            let channel = head.experimental_channel.as_ref().expect("active head channel");
+            let channel = head
+                .experimental_channel
+                .as_ref()
+                .expect("active head channel");
             let mut keys: Vec<String> = anchor_ids.iter().map(|id| head.keys[id].clone()).collect();
             let mut admitted = Vec::new();
             for candidate in &candidates {
@@ -131,8 +165,12 @@ impl Active {
                     unavailable += 1;
                     continue;
                 };
-                if candidate.database_file.as_ref().is_some_and(|host_key| host_key != key)
-                    || anchor_ids.binary_search(&candidate.candidate_id).is_ok() {
+                if candidate
+                    .database_file
+                    .as_ref()
+                    .is_some_and(|host_key| host_key != key)
+                    || anchor_ids.binary_search(&candidate.candidate_id).is_ok()
+                {
                     unavailable += 1;
                     continue;
                 }
@@ -142,7 +180,10 @@ impl Active {
             // One bounded indexed lookup batch per selected head, sharing the
             // session transaction. No per-pair database open or full scan.
             lookup_batches += 1;
-            let Ok(rows) = self.reader.inspect(&keys, &head.model_id, head.experimental_preview_opt_in) else {
+            let Ok(rows) =
+                self.reader
+                    .inspect(&keys, &head.model_id, head.experimental_preview_opt_in)
+            else {
                 unavailable += admitted.len();
                 continue;
             };
@@ -150,19 +191,28 @@ impl Active {
                 unavailable += admitted.len();
                 continue;
             }
-            let anchors: Vec<_> = rows[..anchor_ids.len()].iter()
+            let anchors: Vec<_> = rows[..anchor_ids.len()]
+                .iter()
                 .filter_map(|row| row.models.get(&head.model_id).and_then(|m| usable(head, m)))
                 .collect();
             for (candidate, row) in admitted.into_iter().zip(&rows[anchor_ids.len()..]) {
-                let Some((vector, labels)) = row.models.get(&head.model_id).and_then(|m| usable(head, m)) else {
+                let Some((vector, labels)) =
+                    row.models.get(&head.model_id).and_then(|m| usable(head, m))
+                else {
                     unavailable += 1;
                     continue;
                 };
-                let pair_scores: Vec<f64> = anchors.iter().filter_map(|(anchor, anchor_labels)| {
-                    if *anchor_labels != labels { return None; }
-                    geometric_similarity(anchor, vector, head.metric).ok()
-                        .and_then(signed_centered_cosine)
-                }).collect();
+                let pair_scores: Vec<f64> = anchors
+                    .iter()
+                    .filter_map(|(anchor, anchor_labels)| {
+                        if *anchor_labels != labels {
+                            return None;
+                        }
+                        geometric_similarity(anchor, vector, head.metric)
+                            .ok()
+                            .and_then(signed_centered_cosine)
+                    })
+                    .collect();
                 if pair_scores.is_empty() {
                     unavailable += 1;
                     continue;
@@ -210,7 +260,8 @@ impl Active {
 fn usable<'a>(head: &Prepared, m: &'a ModelLookup) -> Option<(&'a [f32], &'a [String])> {
     if !matches!(m.status, "validated" | "experimental")
         || (m.status == "experimental" && !head.experimental_preview_opt_in)
-        || m.model_key.as_deref() != Some(head.expected_model_key.as_str()) {
+        || m.model_key.as_deref() != Some(head.expected_model_key.as_str())
+    {
         return None;
     }
     Some((m.scores_f32.as_deref()?, m.labels.as_deref()?))

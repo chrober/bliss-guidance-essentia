@@ -113,7 +113,9 @@ struct FileStamp {
 fn stamp(path: &Path) -> Result<FileStamp, &'static str> {
     verify_path(path)?;
     let meta = fs::metadata(path).map_err(|_| "SNAPSHOT_UNAVAILABLE")?;
-    if meta.len() > MAX_LARGE_SNAPSHOT_BYTES { return Err("SNAPSHOT_SIZE_OR_TYPE_INVALID"); }
+    if meta.len() > MAX_LARGE_SNAPSHOT_BYTES {
+        return Err("SNAPSHOT_SIZE_OR_TYPE_INVALID");
+    }
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     Ok(FileStamp {
@@ -127,7 +129,9 @@ fn stamp(path: &Path) -> Result<FileStamp, &'static str> {
 }
 
 fn verify_large(resource: &V3ResourceDescriptor) -> Result<FileStamp, &'static str> {
-    if resource.kind != RESOURCE_KIND { return Err("EXPECTED_ONE_TRUSTED_READ_ONLY_SIDECAR"); }
+    if resource.kind != RESOURCE_KIND {
+        return Err("EXPECTED_ONE_TRUSTED_READ_ONLY_SIDECAR");
+    }
     let V3ResourceConsistency::Snapshot { generation } = &resource.consistency else {
         return Err("IMMUTABLE_SNAPSHOT_REQUIRED");
     };
@@ -139,19 +143,28 @@ fn verify_large(resource: &V3ResourceDescriptor) -> Result<FileStamp, &'static s
     let mut total = 0_u64;
     loop {
         let n = file.read(&mut buf).map_err(|_| "SNAPSHOT_UNAVAILABLE")?;
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         total += n as u64;
-        if total > MAX_LARGE_SNAPSHOT_BYTES { return Err("SNAPSHOT_SIZE_OR_TYPE_INVALID"); }
+        if total > MAX_LARGE_SNAPSHOT_BYTES {
+            return Err("SNAPSHOT_SIZE_OR_TYPE_INVALID");
+        }
         hasher.update(&buf[..n]);
     }
-    if total != before.size || stamp(path)? != before
-        || format!("sha256:{:x}", hasher.finalize()) != *generation {
+    if total != before.size
+        || stamp(path)? != before
+        || format!("sha256:{:x}", hasher.finalize()) != *generation
+    {
         return Err("SNAPSHOT_GENERATION_MISMATCH");
     }
     Ok(before)
 }
 
-fn verify_held(resource: &V3ResourceDescriptor, large: Option<&FileStamp>) -> Result<(), &'static str> {
+fn verify_held(
+    resource: &V3ResourceDescriptor,
+    large: Option<&FileStamp>,
+) -> Result<(), &'static str> {
     if let Some(expected) = large {
         // The owner retains an immutable generation lease. This is a cheap
         // drift check, not an adversarial mutation or cryptographic recheck.
@@ -249,13 +262,19 @@ impl Session {
                 }
                 let resource = &resources[0];
                 let large = if !selected_channels.is_empty()
-                    && options.get("large_snapshot_opt_in").and_then(Value::as_bool) == Some(true) {
+                    && options
+                        .get("large_snapshot_opt_in")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                {
                     match verify_large(resource) {
                         Ok(stamp) => Some(stamp),
                         Err(code) => return refusal(code),
                     }
                 } else {
-                    if let Err(code) = verify_snapshot(resource) { return refusal(code); }
+                    if let Err(code) = verify_snapshot(resource) {
+                        return refusal(code);
+                    }
                     None
                 };
                 let legacy = GuidanceRequest::Prepare {
@@ -346,7 +365,9 @@ impl Session {
                 if validate_v3_score_context(self.prepare.as_ref().unwrap(), &request).is_err() {
                     return refusal("INVALID_CONTEXT");
                 }
-                if let Err(code) = verify_held(self.snapshot.as_ref().unwrap(), self.large_stamp.as_ref()) {
+                if let Err(code) =
+                    verify_held(self.snapshot.as_ref().unwrap(), self.large_stamp.as_ref())
+                {
                     self.reset();
                     return refusal(code);
                 }
@@ -367,7 +388,9 @@ impl Session {
                         },
                     )
                 };
-                if let Err(code) = verify_held(self.snapshot.as_ref().unwrap(), self.large_stamp.as_ref()) {
+                if let Err(code) =
+                    verify_held(self.snapshot.as_ref().unwrap(), self.large_stamp.as_ref())
+                {
                     self.reset();
                     return refusal(code);
                 }
