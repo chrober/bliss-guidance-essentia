@@ -13,8 +13,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 const MAX_SNAPSHOT_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_LARGE_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct Session {
@@ -22,6 +24,7 @@ pub(super) struct Session {
     describe: Option<V3GuidanceRequest>,
     prepare: Option<V3GuidanceRequest>,
     snapshot: Option<V3ResourceDescriptor>,
+    large_stamp: Option<FileStamp>,
     active: Option<experimental::Active>,
     active_channels: BTreeSet<String>,
 }
@@ -66,6 +69,7 @@ fn manifest_v3() -> V3Manifest {
             "type":"object","properties":{
                 "experimental_guidance_opt_in":{"const":true},
                 "experimental_preview_opt_in":{"type":"boolean"},
+                "large_snapshot_opt_in":{"type":"boolean"},
                 "genre_model_key":{"type":"string","minLength":1},
                 "moodtheme_model_key":{"type":"string","minLength":1}
             },"required":["experimental_guidance_opt_in"],"additionalProperties":false
@@ -76,7 +80,7 @@ fn manifest_v3() -> V3Manifest {
 // This is an Essentia-specific bounded passive snapshot convention, not a
 // new generic SPI generation-token format. The owner must retain the
 // immutable lease; these checks detect ordinary drift, not a hostile writer.
-fn snapshot_digest(path: &Path) -> Result<String, &'static str> {
+fn verify_path(path: &Path) -> Result<(), &'static str> {
     if !path.is_absolute() {
         return Err("SNAPSHOT_PATH_NOT_ABSOLUTE");
     }
@@ -89,6 +93,79 @@ fn snapshot_digest(path: &Path) -> Result<String, &'static str> {
             Err(_) => return Err("SNAPSHOT_COMPANION_CHECK_FAILED"),
         }
     }
+    let meta = fs::symlink_metadata(path).map_err(|_| "SNAPSHOT_UNAVAILABLE")?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err("SNAPSHOT_SIZE_OR_TYPE_INVALID");
+    }
+    Ok(())
+}
+
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    size: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+}
+
+fn stamp(path: &Path) -> Result<FileStamp, &'static str> {
+    verify_path(path)?;
+    let meta = fs::metadata(path).map_err(|_| "SNAPSHOT_UNAVAILABLE")?;
+    if meta.len() > MAX_LARGE_SNAPSHOT_BYTES { return Err("SNAPSHOT_SIZE_OR_TYPE_INVALID"); }
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Ok(FileStamp {
+        size: meta.len(),
+        modified: meta.modified().map_err(|_| "SNAPSHOT_STAMP_UNAVAILABLE")?,
+        #[cfg(unix)]
+        device: meta.dev(),
+        #[cfg(unix)]
+        inode: meta.ino(),
+    })
+}
+
+fn verify_large(resource: &V3ResourceDescriptor) -> Result<FileStamp, &'static str> {
+    if resource.kind != RESOURCE_KIND { return Err("EXPECTED_ONE_TRUSTED_READ_ONLY_SIDECAR"); }
+    let V3ResourceConsistency::Snapshot { generation } = &resource.consistency else {
+        return Err("IMMUTABLE_SNAPSHOT_REQUIRED");
+    };
+    let path = Path::new(&resource.path);
+    let before = stamp(path)?;
+    let mut file = fs::File::open(path).map_err(|_| "SNAPSHOT_UNAVAILABLE")?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0_u8; 64 * 1024];
+    let mut total = 0_u64;
+    loop {
+        let n = file.read(&mut buf).map_err(|_| "SNAPSHOT_UNAVAILABLE")?;
+        if n == 0 { break; }
+        total += n as u64;
+        if total > MAX_LARGE_SNAPSHOT_BYTES { return Err("SNAPSHOT_SIZE_OR_TYPE_INVALID"); }
+        hasher.update(&buf[..n]);
+    }
+    if total != before.size || stamp(path)? != before
+        || format!("sha256:{:x}", hasher.finalize()) != *generation {
+        return Err("SNAPSHOT_GENERATION_MISMATCH");
+    }
+    Ok(before)
+}
+
+fn verify_held(resource: &V3ResourceDescriptor, large: Option<&FileStamp>) -> Result<(), &'static str> {
+    if let Some(expected) = large {
+        // The owner retains an immutable generation lease. This is a cheap
+        // drift check, not an adversarial mutation or cryptographic recheck.
+        if &stamp(Path::new(&resource.path))? != expected {
+            return Err("SNAPSHOT_GENERATION_MISMATCH");
+        }
+        Ok(())
+    } else {
+        verify_snapshot(resource)
+    }
+}
+
+fn snapshot_digest(path: &Path) -> Result<String, &'static str> {
+    verify_path(path)?;
     let file = fs::File::open(path).map_err(|_| "SNAPSHOT_UNAVAILABLE")?;
     let metadata = file.metadata().map_err(|_| "SNAPSHOT_UNAVAILABLE")?;
     if !metadata.is_file() || metadata.len() > MAX_SNAPSHOT_BYTES {
@@ -122,6 +199,7 @@ impl Session {
         self.provider = Provider::default();
         self.prepare = None;
         self.snapshot = None;
+        self.large_stamp = None;
         self.active = None;
         self.active_channels.clear();
     }
@@ -170,9 +248,16 @@ impl Session {
                     return refusal("EXPECTED_ONE_TRUSTED_READ_ONLY_SIDECAR");
                 }
                 let resource = &resources[0];
-                if let Err(code) = verify_snapshot(resource) {
-                    return refusal(code);
-                }
+                let large = if !selected_channels.is_empty()
+                    && options.get("large_snapshot_opt_in").and_then(Value::as_bool) == Some(true) {
+                    match verify_large(resource) {
+                        Ok(stamp) => Some(stamp),
+                        Err(code) => return refusal(code),
+                    }
+                } else {
+                    if let Err(code) = verify_snapshot(resource) { return refusal(code); }
+                    None
+                };
                 let legacy = GuidanceRequest::Prepare {
                     spi_version: SPI_VERSION,
                     job_id: job_id.clone(),
@@ -214,9 +299,10 @@ impl Session {
                         Ok(active) => active,
                         Err(code) => return refusal(code),
                     };
-                    if let Err(code) = verify_snapshot(resource) {
+                    if let Err(code) = verify_held(resource, large.as_ref()) {
                         return refusal(code);
                     }
+                    self.large_stamp = large;
                     self.active_channels = selected_channels
                         .iter()
                         .map(|s| s.channel.clone())
@@ -260,7 +346,7 @@ impl Session {
                 if validate_v3_score_context(self.prepare.as_ref().unwrap(), &request).is_err() {
                     return refusal("INVALID_CONTEXT");
                 }
-                if let Err(code) = verify_snapshot(self.snapshot.as_ref().unwrap()) {
+                if let Err(code) = verify_held(self.snapshot.as_ref().unwrap(), self.large_stamp.as_ref()) {
                     self.reset();
                     return refusal(code);
                 }
@@ -281,7 +367,7 @@ impl Session {
                         },
                     )
                 };
-                if let Err(code) = verify_snapshot(self.snapshot.as_ref().unwrap()) {
+                if let Err(code) = verify_held(self.snapshot.as_ref().unwrap(), self.large_stamp.as_ref()) {
                     self.reset();
                     return refusal(code);
                 }
