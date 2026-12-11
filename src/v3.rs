@@ -70,6 +70,7 @@ fn manifest_v3() -> V3Manifest {
                 "experimental_guidance_opt_in":{"const":true},
                 "experimental_preview_opt_in":{"type":"boolean"},
                 "large_snapshot_opt_in":{"type":"boolean"},
+                "verified_head_coverage_opt_in":{"type":"boolean"},
                 "genre_model_key":{"type":"string","minLength":1},
                 "moodtheme_model_key":{"type":"string","minLength":1}
             },"required":["experimental_guidance_opt_in"],"additionalProperties":false
