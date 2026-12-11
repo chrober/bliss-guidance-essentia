@@ -1,13 +1,13 @@
-//! V3 wire/session boundary. Reuse the existing bounded shadow evaluator,
-//! not its historical v2 wire protocol. No active channel is negotiated.
-use super::{error, handle, manifest, Provider, RESOURCE_KIND};
+//! V3 wire/session boundary. Passive by default; active channels require explicit opt-in.
+use super::{error, experimental, handle, manifest, Provider, RESOURCE_KIND};
+use bliss_playlist_guidance_spi::{negotiation::ChannelStatus, policy::HostPolicyKind};
 use bliss_playlist_guidance_spi::{
     negotiate_v3_report, validate_v3_score_context, validate_v3_scores, Anchor, GuidanceRequest,
     GuidanceResponse, GuidanceScope, ResourceDescriptor, V3ChannelDescriptor, V3GuidanceRequest,
     V3Manifest, V3ResourceConsistency, V3ResourceDescriptor, SPI_VERSION, V3_PROTOCOL_NAME,
     V3_SPI_VERSION,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
@@ -22,6 +22,8 @@ pub(super) struct Session {
     describe: Option<V3GuidanceRequest>,
     prepare: Option<V3GuidanceRequest>,
     snapshot: Option<V3ResourceDescriptor>,
+    active: Option<experimental::Active>,
+    active_channels: BTreeSet<String>,
 }
 
 fn response(value: GuidanceResponse) -> Value {
@@ -40,16 +42,27 @@ fn manifest_v3() -> V3Manifest {
         provider_id: old.provider_id,
         provider_version: old.provider_version,
         capabilities: vec!["global_candidate_guidance".into()],
-        channels: vec![V3ChannelDescriptor {
+        channels: std::iter::once(V3ChannelDescriptor {
             channel: "essentia_experimental_shadow".into(),
             scopes: vec!["global".into()],
             supported_host_policies: vec![],
             required_capabilities: vec![],
-        }],
+        }).chain(experimental::CHANNELS.iter().map(|(channel, _, _)| V3ChannelDescriptor {
+            channel: (*channel).into(), scopes: vec!["global".into()],
+            supported_host_policies: vec![HostPolicyKind::BoundedInfluence],
+            required_capabilities: vec![],
+        })).collect(),
         signal_families: vec![],
         inseparable_groups: vec![],
         required_context: old.required_context,
-        configuration_schema: old.configuration_schema,
+        configuration_schema: Some(json!({"oneOf":[old.configuration_schema.unwrap(),{
+            "type":"object","properties":{
+                "experimental_guidance_opt_in":{"const":true},
+                "experimental_preview_opt_in":{"type":"boolean"},
+                "genre_model_key":{"type":"string","minLength":1},
+                "moodtheme_model_key":{"type":"string","minLength":1}
+            },"required":["experimental_guidance_opt_in"],"additionalProperties":false
+        }]})),
     }
 }
 
@@ -102,6 +115,8 @@ impl Session {
         self.provider = Provider::default();
         self.prepare = None;
         self.snapshot = None;
+        self.active = None;
+        self.active_channels.clear();
     }
 
     pub(super) fn invalid_request(&mut self) -> Value {
@@ -127,21 +142,13 @@ impl Session {
                 // Invalidate prior state before EVERY preparation attempt.
                 self.reset();
                 let manifest = manifest_v3();
-                if negotiate_v3_report(
-                    super::PROVIDER,
-                    self.describe.as_ref().unwrap(),
-                    &manifest,
-                    &request,
-                    GuidanceScope::Global,
-                )
-                .is_err()
-                {
-                    return refusal("NEGOTIATION_FAILED");
-                }
-                // A manual passive harness may prepare with an empty selection.
-                // A normal host is not expected to start this unavailable provider.
-                if !selected_channels.is_empty() {
-                    return refusal("ACTIVE_CHANNELS_NOT_SUPPORTED");
+                let Ok(report) = negotiate_v3_report(
+                    super::PROVIDER, self.describe.as_ref().unwrap(), &manifest,
+                    &request, GuidanceScope::Global,
+                ) else { return refusal("NEGOTIATION_FAILED"); };
+                if selected_channels.iter().any(|s| !report.channels.get(&s.channel)
+                    .is_some_and(|d| d.status == ChannelStatus::Active)) {
+                    return refusal("ACTIVE_CHANNEL_NEGOTIATION_FAILED");
                 }
                 if resources.len() != 1 {
                     return refusal("EXPECTED_ONE_TRUSTED_READ_ONLY_SIDECAR");
@@ -168,6 +175,21 @@ impl Session {
                         })
                         .collect(),
                 };
+                if !selected_channels.is_empty() {
+                    let GuidanceRequest::Prepare { job_id, options, artifacts, resources, anchors, .. } = legacy else { unreachable!() };
+                    let active = match experimental::Active::prepare(&job_id, &options, &artifacts, &resources, &anchors, selected_channels) {
+                        Ok(active) => active,
+                        Err(code) => return refusal(code),
+                    };
+                    if let Err(code) = verify_snapshot(resource) { return refusal(code); }
+                    self.active_channels = selected_channels.iter().map(|s| s.channel.clone()).collect();
+                    self.active = Some(active);
+                    self.snapshot = Some(resource.clone());
+                    self.prepare = Some(request);
+                    let mut d = super::diagnostics("prepared_experimental_guidance", None, 0, 0);
+                    d.details = Some(json!({"mode":"experimental_opt_in","normalization":"signed_centered_cosine_v1","actual_general_quality_validated":false}));
+                    return response(GuidanceResponse::Prepared {provider_id:super::PROVIDER.into(),snapshot_id:Some("bounded-experimental-snapshot".into()),diagnostics:d});
+                }
                 // Namespaced assertions are NOT trusted mappings. The existing
                 // job-bound artifact and host source checks remain authoritative.
                 let mut result = handle(&mut self.provider, legacy);
@@ -198,7 +220,9 @@ impl Session {
                     self.reset();
                     return refusal(code);
                 }
-                let result = handle(
+                let result = if let Some(active) = &mut self.active {
+                    active.score(request_id.clone(), context.clone(), candidates.iter().map(|c| c.candidate.clone()).collect())
+                } else { handle(
                     &mut self.provider,
                     GuidanceRequest::Score {
                         spi_version: SPI_VERSION,
@@ -206,15 +230,15 @@ impl Session {
                         context: context.clone(),
                         candidates: candidates.iter().map(|c| c.candidate.clone()).collect(),
                     },
-                );
+                ) };
                 if let Err(code) = verify_snapshot(self.snapshot.as_ref().unwrap()) {
                     self.reset();
                     return refusal(code);
                 }
-                if validate_v3_scores(&request, &result, super::PROVIDER, &BTreeSet::new()).is_err()
+                if validate_v3_scores(&request, &result, super::PROVIDER, &self.active_channels).is_err()
                 {
                     self.reset();
-                    return refusal("INVALID_SHADOW_RESPONSE");
+                    return refusal("INVALID_SCORE_RESPONSE");
                 }
                 response(result)
             }
@@ -236,14 +260,12 @@ mod tests {
     use bliss_playlist_guidance_spi::{decode_v3_manifest, encode};
 
     #[test]
-    fn manifest_is_canonical_and_advertises_no_active_policy() {
+    fn manifest_is_canonical_and_advertises_two_experimental_channels() {
         let m =
             decode_v3_manifest(&encode(&manifest_v3()).unwrap(), super::super::PROVIDER).unwrap();
         assert_eq!(m.spi_version, 3);
-        assert!(m
-            .channels
-            .iter()
-            .all(|c| c.supported_host_policies.is_empty()));
+        assert_eq!(m.channels.len(), 3);
+        assert_eq!(m.channels.iter().filter(|c| !c.supported_host_policies.is_empty()).count(), 2);
     }
 
     #[test]
