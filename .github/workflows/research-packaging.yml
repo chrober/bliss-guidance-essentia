@@ -131,6 +131,30 @@ jobs:
           echo "642375d1bcf3bd88272c32ba90e999f3d983050adf45e66bd2d3887e8e838bad  $archive" | sha256sum --check
           tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      # cross's user-mode QEMU runner starts the test binary explicitly, but
+      # the Rust integration test then execs a second target binary. Register
+      # fixed-interpreter handlers in the runner kernel for that nested exec.
+      - name: Register ARM binfmt handlers
+        if: matrix.cross
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64,arm
+      - name: Verify nested ARM executable support
+        if: matrix.cross
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            aarch64-*) handler=qemu-aarch64 ;;
+            armv7-*) handler=qemu-arm ;;
+            *) echo "Unexpected cross target" >&2; exit 1 ;;
+          esac
+          file="/proc/sys/fs/binfmt_misc/$handler"
+          cat "$file"
+          grep -qx enabled "$file"
+          grep -Eq '^flags:.*F' "$file"
       - name: Locked release build and native tests
         shell: bash
         env:

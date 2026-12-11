@@ -39,7 +39,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --all-targets --verbose
+          cargo test --locked --all-targets --verbose
       - name: Assert formatting
         shell: bash
         run: |
