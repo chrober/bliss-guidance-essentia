@@ -31,6 +31,7 @@ Windows checkouts use LF for Cargo.lock via .gitattributes; existing CRLF checko
 - [Native packaging](docs/native-research-packaging.md) and [distribution inventory](docs/native-distribution-inventory-2026-12-11.md): four-platform qualification, source and notices paired; limited authorized ARM64 research artifact only, no tags or releases.
 - [Offline real-sidecar smoke](docs/offline-real-sidecar-smoke.md) and [actual Windows result](docs/real-sidecar-smoke-results-2026-12-11.md): 2 anchors, 200 candidates, 203 requests, 398 primary batch signals, 545 ms complete native session. Technical conformance only.
 - [Physical Pi scoring](docs/physical-pi-real-sidecar-results-2026-12-12.md), [SSH harness](docs/ssh-real-sidecar-smoke.md) and [ARM64 research packaging](docs/pi-arm64-research-artifact.md).
+- [Canonical native host snapshot integration blocker](docs/canonical-host-snapshot-gate-2026-12-12.md).
 - [Analyser compatibility and host handover](docs/analyser-consumer-contract-2026-12-12.md).
 - [Consolidated baseline and remaining gates](docs/experimental-integration-baseline.md).
 
