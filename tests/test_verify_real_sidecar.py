@@ -3,6 +3,8 @@ import importlib.util
 import os
 from pathlib import Path
 import sqlite3
+import socket
+from unittest.mock import patch
 import struct
 import tempfile
 import unittest
@@ -53,6 +55,40 @@ class SmokeTest(unittest.TestCase):
             Path(str(s)+"-wal").touch()
             with self.assertRaises(ValueError):
                 smoke.closed_copy(s,root/"copy.db")
+
+    def test_ssh_scope_and_checksum_guards(self):
+        for path in ("relative", "/tmp/../other", "/tmp/evil;echo", "/tmp//bad"):
+            with self.assertRaises(ValueError):
+                smoke.remote_path(path)
+        with self.assertRaises(ValueError):
+            smoke.SSHTransport("-bad@host","host","/tmp/bin","/tmp/run","a"*64)
+        t=smoke.SSHTransport("user@host","host","/tmp/bin","/tmp/run","a"*64)
+        with patch.object(t,"ssh",return_value=b"wrong-host\n"):
+            with self.assertRaises(ValueError):
+                t.stage(Path("f"),Path("a"),"b"*64,"c"*64)
+        with patch.object(t,"ssh",return_value=b"wrong-digest /tmp/bin\n"):
+            with self.assertRaises(ValueError):
+                t.verify_files({t.binary:t.binary_sha})
+
+    @unittest.skipUnless(os.environ.get("ESSENTIA_NATIVE_SMOKE_SSH"),"SSH fixture not configured")
+    def test_real_ssh_native_lifecycle(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            b,s=self.fixture(root)
+            binary=Path(os.environ["ESSENTIA_NATIVE_SMOKE_BIN"]).resolve()
+            remote=root/"remote"
+            t=smoke.SSHTransport(os.environ["ESSENTIA_NATIVE_SMOKE_SSH"],
+                                 socket.gethostname(),str(binary),str(remote),smoke.digest(binary))
+            report=smoke.smoke(str(binary),s,b,{m:m+"-pin" for m in smoke.HEADS},True,6,root,t)
+            self.assertEqual(report["status"],"PASS")
+            self.assertEqual(report["partial_candidate_heads"],1)
+            self.assertEqual(report["unavailable_candidate_heads"],1)
+            self.assertTrue(report["remote_snapshot_and_executable_unchanged"])
+            self.assertIsNone(report["native_session_seconds"])
+            self.assertGreater(report["ssh_session_seconds"],0)
+            self.assertEqual(sorted(p.name for p in remote.iterdir()),["features.sqlite","identities.json"])
+            with self.assertRaises(ValueError):
+                t.stage(s,remote/"identities.json",smoke.digest(s),smoke.digest(remote/"identities.json"))
 
     @unittest.skipUnless(os.environ.get("ESSENTIA_NATIVE_SMOKE_BIN"),"native process not configured")
     def test_native_lifecycle(self):
