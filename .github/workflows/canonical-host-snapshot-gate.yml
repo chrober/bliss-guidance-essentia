@@ -1,0 +1,44 @@
+name: Known canonical mixer snapshot compatibility blocker
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/canonical-host-snapshot-gate.yml'
+      - 'tests/upstream_host_contract/**'
+      - 'tests/prepare_host_contract_fixture.py'
+      - 'tests/test_verify_real_sidecar.py'
+      - 'scripts/verify_real_sidecar.py'
+      - 'src/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  known-blocker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: chrober/bliss-mixer
+          ref: 3490efbf7d46b39ca2ee85b8b43171967ff9fe6d
+          path: _canonical_mixer
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - name: Build provider from existing locked dependencies
+        run: cargo build --locked --bin bliss-guidance-essentia
+      - name: Construct synthetic fixture and verify exact direct provider scores
+        run: python tests/prepare_host_contract_fixture.py "$RUNNER_TEMP/essentia-host-fixture" target/debug/bliss-guidance-essentia
+      - name: Exercise unchanged upstream host scoring source (expected refusal)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _canonical_mixer/tests
+          cp tests/upstream_host_contract/essentia_snapshot.rs _canonical_mixer/tests/essentia_snapshot.rs
+          export ESSENTIA_HOST_REQUEST="$RUNNER_TEMP/essentia-host-fixture/host-request.json"
+          cd _canonical_mixer
+          cargo test --locked --test essentia_snapshot pinned_host_loses_snapshot_consistency_and_provider_refuses -- --nocapture
+          git diff --exit-code -- src Cargo.toml Cargo.lock

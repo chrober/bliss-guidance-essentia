@@ -1,0 +1,56 @@
+name: Offline sidecar native smoke fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/verify_real_sidecar.py'
+      - 'tests/test_verify_real_sidecar.py'
+      - '.github/workflows/real-sidecar-smoke.yml'
+      - 'src/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            binary: target/debug/bliss-guidance-essentia
+          - os: windows-latest
+            binary: target/debug/bliss-guidance-essentia.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - name: Test actual native process and closed SQLite fixtures
+        env:
+          ESSENTIA_NATIVE_SMOKE_BIN: ${{ matrix.binary }}
+        run: python tests/test_verify_real_sidecar.py
+      - name: Configure disposable local OpenSSH fixture
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y openssh-server
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          sudo systemctl start ssh
+          ssh-keyscan -t ed25519 localhost >> ~/.ssh/known_hosts
+          ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes "$(id -un)@localhost" hostname
+      - name: Verify native scoring through actual SSH and SCP transport
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          ESSENTIA_NATIVE_SMOKE_BIN: target/debug/bliss-guidance-essentia
+        run: |
+          ESSENTIA_NATIVE_SMOKE_SSH="$(id -un)@localhost" python tests/test_verify_real_sidecar.py
