@@ -36,7 +36,7 @@ def main():
          "deadline_ms":10000,
          "provider":{"provider_id":"essentia-guidance","program":str(binary),
                      "argv":[],"options":options,"artifacts":[{"kind":"essentia-exact-track-keys-v1",
-                        "path":str(artifact),"sha256":smoke.digest(artifact)}],"resources":[resource]},
+                        "path":str(artifact),"sha256":smoke.digest(artifact)}],"resources":[],"resources_v3":[resource]},
          "policy":{"selected_channels":selections},
          "anchors":[{"anchor_id":ids[k],"candidate_id":ids[k],"database_file":k} for k in anchors],
          "context":{"scope":"global","context_track_ids":[ids[k] for k in anchors]},
@@ -59,6 +59,7 @@ def main():
     scores=smoke.signals(replies[2],smoke.expect(anchors,candidates,allowed,vectors,ids))
     assert scores
     (root/"host-request.json").write_text(json.dumps(req),encoding="utf-8")
+    (root/"direct-scores.json").write_text(json.dumps(replies[2]["signals"]),encoding="utf-8")
     print("PASS: exact synthetic snapshot and identities score directly; canonical host gate follows")
 
 

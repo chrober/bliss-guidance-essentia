@@ -1,4 +1,12 @@
-# Canonical host snapshot integration blocker — 2026-12-12
+# Canonical host snapshot transport and remaining lifecycle blocker — 2026-12-12
+
+## Current status (15:20 CET update)
+
+Transport is now implemented on shared feature branches. SPI 1ff99b51324db8d3847dcc24b74753204a36b8dd defines optional resources_v3, rejects consistency in legacy resources; mixer 16ca6f034e4dea55f2a9ee69a4558b2c4cf2b035 and optimizer d77910f841eb903c54b45757db94dc462c0b3972 preserve descriptors. Mixer validates child exit success. Perl host c8283989d01ff0fac02ccdff1459eeac845aa180 and Provider Kit 6e63474862b58ce624d25eecc35d54e955e9a4fd support v3 contract. Lab cf757c0b123fb9bda83e772b1ade089c324688c5 and Better Call Bliss bd248d6c6a41a514975d3644d3a3f2b92ba73a1e intentionally refuse immutable resources pending lease lifecycle. Optimizer exit status handling remains open. Feature branches only, no release/deploy.
+
+The old negative test passed workflow 48972398192 at 0514123ab2e58f13764eb898e07f72c7d63e5633. Replace it with a positive isolated native mixer acceptance gate at new pin, using resources_v3, actual child, direct independently verified expected scores, v3 signal preservation, wrong digest/live/legacy consistency rejection, unchanged synthetic snapshot. Retain all synthetic files for the entire local test; no remote/Lyrion lease management or optimizer runtime claims. CI result pending at authoring. Provider code and lock unchanged. No new physical run. Full Lab/BCB tests remain blocked, never bypass their guard. No main changes.
+
+## Historical audit (superseded transport findings)
 
 Provider-side generation and exact profile inventory are qualified; no more standalone physical tests needed. Audit of shared native hosts revealed a concrete contract gap independent of the still-unavailable Perl v3 migration.
 
@@ -8,12 +16,12 @@ Pinned sources:
 - bliss-playlist-optimizer 6db993c04cf3e681758e408a5b737f71f9c2955d src/guidance.rs ProviderPreparation also stores legacy ResourceDescriptor; its v3 prepare conversion sets Live.
 - Essentia v3 verify_large/verify_snapshot require Snapshot and a matching sha256 generation. Correct refusal IMMUTABLE_SNAPSHOT_REQUIRED, not a feature or scoring failure. Never relax it or tunnel a provider-specific pseudo-consistency field through options. No host modifications in this branch.
 
-## Required generic coordination
+## Original generic coordination requirements (transport portion implemented)
 
 Shared SPI/host owner should define a backwards-compatible, explicitly versioned host request/resource transport for full v3 descriptors (including Snapshot, GenerationGuard and Live), preserve them through Perl provider kit/host acquisition and native mixer/optimizer preparation, and retain legacy v2 behavior without coercing an explicit snapshot or generation guard to live. Choose canonical envelope shape in shared work, not here. Preserve all anchors, exact identity artifacts, host-selected channels and weights, validated v3_signals and structured explanations. Resource ownership belongs to provider integration; hold immutable lease and private job artifact until the native reader has actually exited/reaped, including error, timeout and transport failures. Native host currently treats any child exit status after successful exchange as success; coordinate explicit exit status validation and proof of reap before releasing a remote-host lease. Do not infer death solely from timeout or terminal notification.
 
 Acceptance: identical snapshot+digest reaches v3 prepare; real Essentia child returns independently verified nonzero signals for eligible heads, missing/mixed exact heads abstain; wrong digest/Live fails closed, no fallback to v2; source/generation unchanged, no playback side effects. Include positive/negative/zero host weights, trace contribution once, v2 regression, timeout/reap and lease retention. For full-library operation avoid rehash/reprepare per tiny scoring batch; validate actual session reuse and budget (current mixer score path one child per request). Keep default discovery disabled until canonical contract and actual host pilot pass. No automatic scanner, publication or reanalysis; analyser history/profile semantics unchanged.
 
-## Reproducible known-blocker gate
+## Historical known-blocker gate (replaced by positive transport test)
 
 Workflow canonical-host-snapshot-gate.yml builds the existing native provider with its lock, creates only synthetic feature/Bliss rows and verifies direct exact-resource scoring with the existing independent reference. It checks out actual bliss-mixer pinned source, adds a test-only file in disposable checkout and runs cargo test --locked invoking its unchanged guidance::score. The test asserts the legacy envelope discards consistency and native provider returns IMMUTABLE_SNAPSHOT_REQUIRED, no signals or trace. A green run means the known incompatibility is reproduced safely, NOT host compatibility or activation. No full HTTP/Lyrion session, optimizer runtime test, real music, or distribution. Optimizer gap source-reviewed separately. After canonical changes, replace the negative gate with a positive acceptance gate against the new exact pins, do not keep pretending known old pins qualify new host. Current physical binary remains unchanged. Shared repository changes are owned by parallel migration work.
