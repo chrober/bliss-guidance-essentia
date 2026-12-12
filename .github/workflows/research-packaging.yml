@@ -57,6 +57,7 @@ jobs:
           cargo test --locked --all-targets
           python tests/test_source_archive.py
           python tests/test_license_bundle.py
+          python tests/test_pi_arm64_abi.py
 
   source:
     needs: qualify
@@ -200,14 +201,33 @@ jobs:
           (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
           # Record actual ELF dependencies and required glibc symbol versions.
           if [[ "$TARGET" == *linux* ]]; then
-            readelf -h -l -d -V "dist/$ASSET" > dist/ELF-ABI.txt
+            if [[ "$TARGET" == aarch64-unknown-linux-gnu ]]; then
+              python scripts/verify_pi_arm64_abi.py "dist/$ASSET" dist/ELF-ABI.txt
+            else
+              readelf -W -h -l -d -V "dist/$ASSET" > dist/ELF-ABI.txt
+            fi
           fi
-          (cd dist && sha256sum "$ASSET" "$ASSET.sha256" LICENSE BUILD-PROVENANCE.txt *.tar.gz *.zip DISTRIBUTION-INVENTORY.json > SHA256SUMS)
-      # No GitHub releases, tags, extension feed updates or deployment.
-      # Keep binaries in runner staging until the distribution audit permits upload.
+          (cd dist && sha256sum "$ASSET" "$ASSET.sha256" LICENSE BUILD-PROVENANCE.txt *.tar.gz *.zip DISTRIBUTION-INVENTORY.json > SHA256SUMS
+           if [ -f ELF-ABI.txt ]; then sha256sum ELF-ABI.txt >> SHA256SUMS; fi)
+      # Limited user-authorized ARM64 research artifact on this dedicated
+      # same-repository PR branch only. All other builds stay runner-local.
+      # No release, tag, plugin feed update, or deployment.
       - name: Verify staged research asset
         shell: bash
         run: |
           cd dist
           sha256sum --check "${{ matrix.asset }}.sha256"
           sha256sum --check SHA256SUMS
+      - name: Upload approved short-lived Pi ARM64 research package
+        if: >-
+          matrix.target == 'aarch64-unknown-linux-gnu' &&
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.head_ref == 'feat/guidance-pi-arm64-research-artifact' &&
+          github.base_ref == 'feat/guidance-experimental-integration-baseline'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bliss-guidance-essentia-pi-arm64-research
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
