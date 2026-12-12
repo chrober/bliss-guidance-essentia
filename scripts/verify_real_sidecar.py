@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 import re
 import shutil
+import shlex
 import sqlite3
 import struct
 import subprocess
@@ -193,8 +194,89 @@ def signals(reply, expected):
     return actual
 
 
-def smoke(binary, sidecar, bliss, pins, preview, limit, workdir):
-    sidecar,bliss,binary = (p.resolve(strict=True) for p in (sidecar,bliss,binary))
+def remote_path(value):
+    # Narrow POSIX paths only; no shell expansion, relative path or SCP syntax.
+    if not isinstance(value, str) or not re.fullmatch(r"/[A-Za-z0-9._/-]+", value):
+        raise ValueError("remote absolute path required")
+    if any(p in ("", ".", "..") for p in value[1:].split("/")):
+        raise ValueError("noncanonical remote path")
+    return value
+
+
+class SSHTransport:
+    """Test-only SSH transport. No Python, Bliss database or harness on target."""
+    def __init__(self, target, hostname, binary, workspace, binary_sha):
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.-]*", target):
+            raise ValueError("explicit SSH user@host required")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", hostname):
+            raise ValueError("expected SSH hostname required")
+        if not re.fullmatch(r"[a-f0-9]{64}", binary_sha):
+            raise ValueError("expected remote executable SHA-256 required")
+        self.target, self.hostname = target, hostname
+        self.binary, self.workspace = remote_path(binary), remote_path(workspace)
+        self.binary_sha = binary_sha
+        if self.binary == self.workspace or self.binary.startswith(self.workspace+"/"):
+            raise ValueError("workspace must be separate from executable")
+        self.options = ["-o","BatchMode=yes","-o","ConnectTimeout=5",
+                        "-o","StrictHostKeyChecking=yes"]
+        self.feature = self.workspace+"/features.sqlite"
+        self.artifact = self.workspace+"/identities.json"
+
+    def ssh(self, command, payload=None, timeout=30):
+        result = subprocess.run(["ssh","-T",*self.options,self.target,command],
+                                input=payload if payload is not None else b"",
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=timeout, check=False)
+        if result.returncode or result.stderr:
+            raise ValueError("SSH command failed or emitted stderr (private output withheld)")
+        return result.stdout
+
+    def verify_files(self, expected):
+        for path, digest_value in expected.items():
+            q = shlex.quote(path)
+            output = self.ssh(f"test -f {q} && test ! -L {q} && sha256sum {q}")
+            if output.decode("utf-8").strip().split() != [digest_value, path]:
+                raise ValueError("remote file digest mismatch")
+        if self.feature in expected:
+            for suffix in ("-wal", "-shm", "-journal"):
+                q = shlex.quote(self.feature+suffix)
+                self.ssh(f"test ! -e {q} && test ! -L {q}")
+
+    def stage(self, feature, artifact, fh, ah):
+        if self.ssh("hostname").decode("utf-8").strip() != self.hostname:
+            raise ValueError("SSH hostname mismatch")
+        self.verify_files({self.binary:self.binary_sha})
+        version = json.loads(self.ssh(shlex.quote(self.binary)+" version --json"))
+        if any(version.get(k)!=v for k,v in {
+                "program":"bliss-guidance-essentia","provider_id":"essentia-guidance",
+                "schema_version":1,"spi_version":3,"version":"0.1.0",
+                "mode":"experimental_opt_in"}.items()):
+            raise ValueError("remote executable version mismatch")
+        q = shlex.quote(self.workspace)
+        parent = shlex.quote(self.workspace.rsplit("/",1)[0] or "/")
+        # Never overwrite existing files. Retain the private isolated import for inspection.
+        self.ssh(f"umask 077; test -d {parent} && test ! -L {parent} && mkdir -m 700 {q}")
+        for local, remote in ((feature,self.feature),(artifact,self.artifact)):
+            result = subprocess.run(["scp","-O",*self.options,"./"+local.name,
+                                     self.target+":"+remote], cwd=local.parent,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, timeout=120, check=False)
+            if result.returncode:
+                raise ValueError("private snapshot transfer failed")
+        self.ssh("chmod 400 "+shlex.quote(self.feature)+" "+shlex.quote(self.artifact))
+        self.verify_files({self.binary:self.binary_sha,self.feature:fh,self.artifact:ah})
+
+    def run(self, payload):
+        return self.ssh("exec "+shlex.quote(self.binary), payload, timeout=120)
+
+    def verify_after(self, fh, ah):
+        self.verify_files({self.binary:self.binary_sha,self.feature:fh,self.artifact:ah})
+
+
+def smoke(binary, sidecar, bliss, pins, preview, limit, workdir, transport=None):
+    sidecar,bliss = (p.resolve(strict=True) for p in (sidecar,bliss))
+    if transport is None:
+        binary = Path(binary).resolve(strict=True)
     if sidecar.samefile(bliss):
         raise ValueError("input databases must be distinct")
     with tempfile.TemporaryDirectory(prefix="essentia-real-smoke-", dir=workdir) as tmp:
@@ -211,6 +293,11 @@ def smoke(binary, sidecar, bliss, pins, preview, limit, workdir):
             "schema_version":1,"job_id":job,"tracks":[{"track_id":ids[k],
             "track_file":k,"allowed_models":allowed[k]} for k in anchors+candidates]},
             ensure_ascii=False,separators=(",",":")).encode("utf-8"))
+        ah=digest(artifact)
+        if transport is not None:
+            transport.stage(feature_copy,artifact,fh,ah)
+        artifact_path=str(artifact) if transport is None else transport.artifact
+        feature_path=str(feature_copy) if transport is None else transport.feature
         options={"experimental_guidance_opt_in":True,"experimental_preview_opt_in":preview,
                  "large_snapshot_opt_in":True,"verified_head_coverage_opt_in":True,
                  **{m+"_model_key":v for m,v in pins.items()}}
@@ -218,9 +305,9 @@ def smoke(binary, sidecar, bliss, pins, preview, limit, workdir):
                   "supported_scopes":["global"],"supported_host_policies":["bounded_influence"],
                   "preparation_capabilities":[]}
         prepare={"type":"prepare","spi_version":3,"job_id":job,"options":options,
-            "artifacts":[{"kind":"essentia-exact-track-keys-v1","path":str(artifact),
-                          "sha256":digest(artifact)}],
-            "resources":[{"kind":"essentia-feature-sqlite-v3","path":str(feature_copy),
+            "artifacts":[{"kind":"essentia-exact-track-keys-v1","path":artifact_path,
+                          "sha256":ah}],
+            "resources":[{"kind":"essentia-feature-sqlite-v3","path":feature_path,
                           "access":"read_only","consistency":{"kind":"snapshot","generation":"sha256:"+fh}}],
             "anchors":[{"anchor_id":ids[k],"candidate_id":ids[k],"database_file":k} for k in anchors],
             "selected_channels":[{"channel":channel,"policy":"bounded_influence","weight":0.2}
@@ -233,13 +320,20 @@ def smoke(binary, sidecar, bliss, pins, preview, limit, workdir):
                  (candidates,anchors[:1])]+[([k],anchors) for k in candidates]
         requests=[describe,prepare]+[score("q"+str(i),c,a) for i,(c,a) in enumerate(queries)]+[
             {"type":"close","spi_version":3}]
+        payload="".join(json.dumps(r,ensure_ascii=False)+"\n" for r in requests).encode()
         start=time.monotonic()
-        result=subprocess.run([str(binary)],input="".join(json.dumps(r,ensure_ascii=False)+"\n" for r in requests).encode(),
-                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120,check=False)
+        if transport is None:
+            result=subprocess.run([str(binary)],input=payload,
+                                  stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120,check=False)
+            if result.returncode or result.stderr:
+                raise ValueError("native process failed or emitted stderr (private output withheld)")
+            output=result.stdout
+        else:
+            output=transport.run(payload)
         elapsed=time.monotonic()-start
-        if result.returncode or result.stderr:
-            raise ValueError("native process failed or emitted stderr (private output withheld)")
-        replies=[json.loads(line) for line in result.stdout.splitlines()]
+        if transport is not None:
+            transport.verify_after(fh,ah)
+        replies=[json.loads(line) for line in output.splitlines()]
         if (len(replies)!=len(requests) or replies[0].get("spi_version")!=3
                 or replies[1].get("type")!="prepared" or replies[-1].get("type")!="closed"):
             raise ValueError("incomplete native v3 lifecycle")
@@ -266,27 +360,43 @@ def smoke(binary, sidecar, bliss, pins, preview, limit, workdir):
                 "unavailable_candidate_heads":sum(not allowed[k] for k in candidates),
                 "independent_geometry_and_confidence_match":True,
                 "batch_order_singleton_invariance":True,"source_databases_unchanged":True,
-                "native_session_seconds":round(elapsed,3),"audio_bytes_verified":False,
+                "native_session_seconds":round(elapsed,3) if transport is None else None,
+                **({} if transport is None else {
+                    "execution_transport":"ssh",
+                    "ssh_session_seconds":round(elapsed,3),
+                    "remote_snapshot_and_executable_unchanged":True,
+                    "remote_bliss_database_transferred":False}),
+                "audio_bytes_verified":False,
                 "actual_lms_track_objects":False,"catalog_generation_verified":False,
                 "quality_validation":False}
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ("binary","db","bliss-db","workspace"):
+    p.add_argument("--binary",required=True,help="local executable or absolute POSIX SSH executable")
+    for name in ("db","bliss-db","workspace"):
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--genre-model-key",required=True)
     p.add_argument("--moodtheme-model-key",required=True)
     p.add_argument("--candidates",type=int,default=32,choices=range(3,201),metavar="3..200")
     p.add_argument("--experimental-preview-opt-in",action="store_true")
     p.add_argument("--closed-snapshot-opt-in",action="store_true")
+    p.add_argument("--ssh-target")
+    p.add_argument("--ssh-hostname")
+    p.add_argument("--remote-workspace")
+    p.add_argument("--remote-binary-sha256")
     args=p.parse_args()
+    remote=(args.ssh_target,args.ssh_hostname,args.remote_workspace,args.remote_binary_sha256)
+    if any(remote) and not all(remote):
+        p.error("all four SSH options required together")
     if not args.closed_snapshot_opt_in:
         p.error("explicit closed, owner-controlled snapshots required; never use active scan DB")
     try:
+        transport=SSHTransport(args.ssh_target,args.ssh_hostname,args.binary,
+                               args.remote_workspace,args.remote_binary_sha256) if all(remote) else None
         report=smoke(args.binary,args.db,args.bliss_db,
             {"genre":args.genre_model_key,"moodtheme":args.moodtheme_model_key},
-            args.experimental_preview_opt_in,args.candidates,args.workspace.resolve(strict=True))
+            args.experimental_preview_opt_in,args.candidates,args.workspace.resolve(strict=True),transport)
     except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError) as exc:
         # The report deliberately never includes user paths, keys or raw signals.
         raise SystemExit("Offline smoke failed: "+type(exc).__name__) from None
