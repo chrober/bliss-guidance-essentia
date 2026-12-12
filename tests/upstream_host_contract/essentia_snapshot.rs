@@ -3,7 +3,7 @@
 #[path = "../src/guidance.rs"]
 mod guidance;
 
-use bliss_playlist_guidance_spi::GuidanceHostRequestV1;
+use bliss_playlist_guidance_spi::{GuidanceHostRequestV1, ReaderLifecycleV1};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -40,6 +40,7 @@ fn pinned_host_preserves_snapshot_and_scores_real_provider() {
     assert_eq!(encoded["provider"]["resources_v3"][0], resource);
     let response = guidance::score(request);
     assert!(response.valid, "{}", response.diagnostic);
+    assert_eq!(response.reader_lifecycle_v1, Some(ReaderLifecycleV1::Reaped));
     let fixture_path = std::path::PathBuf::from(std::env::var("ESSENTIA_HOST_REQUEST").unwrap());
     let direct: Value = serde_json::from_slice(
         &std::fs::read(fixture_path.with_file_name("direct-scores.json")).unwrap()
@@ -51,6 +52,7 @@ fn pinned_host_preserves_snapshot_and_scores_real_provider() {
     assert!(!expected.is_empty());
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual, v3);
+    assert_eq!(result["reader_lifecycle_v1"], "reaped");
     for (key, (score, confidence)) in expected {
         let (actual_score, actual_confidence) = actual[&key];
         assert!((actual_score-score).abs() <= 1e-10);
@@ -68,11 +70,20 @@ fn pinned_host_preserves_snapshot_and_scores_real_provider() {
         let response = guidance::score(serde_json::from_value(bad).unwrap());
         assert!(!response.valid && response.signals.is_empty() && response.v3_signals.is_empty());
         assert!(response.diagnostic.contains(code), "{}", response.diagnostic);
+        assert_eq!(response.reader_lifecycle_v1, Some(ReaderLifecycleV1::Reaped));
     }
+    // A request rejected before a reader starts may release its lease.
+    let mut no_program = raw.clone();
+    no_program["provider"]["program"] = json!("");
+    let response = guidance::score(serde_json::from_value(no_program).unwrap());
+    assert!(!response.valid && response.signals.is_empty() && response.v3_signals.is_empty());
+    assert_eq!(response.reader_lifecycle_v1, Some(ReaderLifecycleV1::NotStarted));
+    assert_eq!(serde_json::to_value(response).unwrap()["reader_lifecycle_v1"], "not_started");
+
     let mut legacy = raw.clone();
     legacy["provider"]["resources"] = json!([resource]);
     legacy["provider"].as_object_mut().unwrap().remove("resources_v3");
     assert!(serde_json::from_value::<GuidanceHostRequestV1>(legacy).is_err());
     assert_eq!(std::fs::read(path).unwrap(), original);
-    println!("PASS: canonical native mixer snapshot transport and actual provider scores; no Lyrion lease lifecycle tested");
+    println!("PASS: canonical native mixer snapshot transport, real provider scores and native lifecycle evidence; no Lyrion lease lifecycle tested");
 }

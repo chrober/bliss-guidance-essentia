@@ -1,5 +1,19 @@
 # Canonical host snapshot transport and remaining lifecycle blocker — 2026-12-12
 
+## Evening update
+
+Pin the actual native mixer at 7e330f3e88e4d1fa2d537d1658549efd481cf06e
+(reader lifecycle evidence). The unchanged native provider and locked
+dependencies are tested through the actual upstream guidance::score
+function. Require reaped on success and native rejection of bad digest
+or live consistency, not_started on an empty program, and the exact
+serialized response state. Synthetic fixture, no real Lyrion, no
+deployment, no change to provider scoring or SPI dependency.
+Upstream mixer and SPI CI green; this new downstream gate requires
+fresh CI. Lab can now accept registered durable leases; provider-side
+bridge and remaining frozen job-context blockers are documented in
+lms-guidance-essentia. The optimizer/BCB lifecycle remains open.
+
 ## Current status (15:20 CET update)
 
 Transport is now implemented on shared feature branches. SPI 1ff99b51324db8d3847dcc24b74753204a36b8dd defines optional resources_v3, rejects consistency in legacy resources; mixer 16ca6f034e4dea55f2a9ee69a4558b2c4cf2b035 and optimizer d77910f841eb903c54b45757db94dc462c0b3972 preserve descriptors. Mixer validates child exit success. Perl host c8283989d01ff0fac02ccdff1459eeac845aa180 and Provider Kit 6e63474862b58ce624d25eecc35d54e955e9a4fd support v3 contract. Lab cf757c0b123fb9bda83e772b1ade089c324688c5 and Better Call Bliss bd248d6c6a41a514975d3644d3a3f2b92ba73a1e intentionally refuse immutable resources pending lease lifecycle. Optimizer exit status handling remains open. Feature branches only, no release/deploy.
