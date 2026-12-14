@@ -216,3 +216,18 @@ or independent remote reap timings. CPU flag discovery is read-only;
 no Pi performance claim until actual target execution. Loopback SSH
 fixture exercises both anchor counts and 401 candidates with one
 remote copy. Existing normal local behaviour remains unchanged.
+
+### Completed SSH phase benchmark gate
+
+All seven workflows at 368ab7125a95cd6899bd726981687768ad583898 passed.
+Actual Windows/Linux and OpenSSH-loopback phase tests: run 49384575955;
+all research packaging jobs: 49384575861; ARM SHA experiment: 49384575885.
+The reviewed runtime manifest and lock remain unchanged. The new
+baseline is eligible for the next physical qualification, but no new
+binary distribution is authorized. See the [physical full-library
+qualification plan](physical-full-library-phase-qualification-2026-12-14.md).
+The earlier Pi executable predates negotiated 200-candidate batching;
+never treat version 0.1.0 alone as sufficient identity. Generic mixer
+3f6997b still rejects the 98,221-byte 401-candidate request with HTTP
+413; do not make a provider workaround. No further synthetic tuning
+unless real target evidence warrants it.
