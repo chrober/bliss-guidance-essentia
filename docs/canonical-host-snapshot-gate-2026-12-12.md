@@ -69,3 +69,19 @@ are independent measurements, not additive in-process instrumentation;
 do not subtract them to claim an exact residual. No cache eviction, no
 actual scanner schema beyond the consumer tables, no Pi/NAS, no host
 deadline changes, no runtime API changes or additional dependencies.
+
+### Measured baseline and next architecture gate (2026-12-14)
+
+Run 49358406437 succeeded with all 802 signals per session. Generation
+77,774,848 bytes. Five-sample median prepare/session (ms): 1 anchor
+51.105/65.066; 32 anchors 51.449/78.433. Independent verify_large median
+49.776 ms. Score batches (median, ms) 1 anchor 4.951/4.472/0.236;
+32 anchors 11.392/10.965/0.753. Timing the hash separately is not an
+additive decomposition. On this runner the hash dominates, so defer
+anchor-cache/geometry optimization and keep all integrity checks.
+Add a native ubuntu-24.04-arm runner to the same locked release workflow,
+with explicit machine check and separate evidence artifacts. Cloud ARM64
+is not Raspberry Pi 4B, no claim of thermal, storage or real-library
+qualification. No production source changes. The large real Lab HTTP
+gate independently failed with HTTP 413 before a native result; generic
+transport budget remains a host issue, not native score batching.
