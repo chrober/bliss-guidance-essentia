@@ -117,6 +117,37 @@ class SmokeTest(unittest.TestCase):
             sys.path.pop(0)
 
     @unittest.skipUnless(os.environ.get("ESSENTIA_NATIVE_SMOKE_SSH"),"SSH fixture not configured")
+    def test_ssh_phase_timing_batched_cohort(self):
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+        try:
+            from benchmark_real_sidecar_phases import benchmark
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                b,s=self.fixture(root,450)
+                binary=Path(os.environ["ESSENTIA_NATIVE_SMOKE_BIN"]).resolve()
+                remote=root/"remote-phase"
+                transport=smoke.SSHTransport(os.environ["ESSENTIA_NATIVE_SMOKE_SSH"],
+                    socket.gethostname(),str(binary),str(remote),smoke.digest(binary))
+                report=benchmark(str(binary),s,b,{m:m+"-pin" for m in smoke.HEADS},
+                    True,401,[1,32],1,root,transport)
+                self.assertEqual(report["status"],"PASS")
+                self.assertEqual(report["timing_transport"],"ssh_phase_roundtrip")
+                self.assertFalse(report["native_only_phase_times"])
+                self.assertFalse(report["remote_reap_independently_verified"])
+                self.assertTrue(report["remote_snapshot_retained"])
+                self.assertTrue(report["remote_snapshot_and_executable_unchanged"])
+                self.assertFalse(report["remote_bliss_database_transferred"])
+                self.assertTrue(all(g["batches"]==[200,200,1] for g in report["groups"]))
+                self.assertEqual(sorted(p.name for p in remote.iterdir()),
+                                 ["features.sqlite","identities.json"])
+                self.assertEqual(report["candidate_head_coverage"],{"0":1,"1":1,"2":399})
+                with self.assertRaises(ValueError):
+                    benchmark(str(binary),s,b,{m:m+"-pin" for m in smoke.HEADS},
+                        True,401,[1,32],1,root,transport)
+        finally:
+            sys.path.pop(0)
+
+    @unittest.skipUnless(os.environ.get("ESSENTIA_NATIVE_SMOKE_SSH"),"SSH fixture not configured")
     def test_real_ssh_native_lifecycle(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)

@@ -187,3 +187,32 @@ it cannot prove no illegal instructions on an older physical CPU.
 Never distribute the interposer or experimental binaries. No changes
 to the reviewed Cargo manifest/lock or source inventory. Physical
 Pi feature flags and timing remain required before any adoption.
+
+### Synthetic qualification checkpoint and physical benchmark transport
+
+All seven workflows at 3f0e177 passed. SHA A/B+masked HWCAP run
+49380688521/job 151978209549: exact same generation and asm executable,
+ten masked sessions with observed masked HWCAP per child and all 802
+signals per session. Median session ms baseline/asm/masked: one anchor
+221.699/77.064/223.276; 32 anchors 241.532/97.047/242.502. Independent
+verify_large baseline/asm 202.633/58.270 ms. No physical non-SHA2 CPU
+qualification, no new distribution dependency. Keep the asm experiment
+separate pending target evidence and inventory review; stop further
+synthetic optimization unless real target measurements justify it.
+
+Add optional SSH to the real-sidecar phase harness using existing
+SSHTransport identity, version, checksum and fresh-directory guards.
+Transfer one closed feature snapshot and a single exact artifact for
+the union of admitted candidates and largest anchor set. Smaller
+anchor groups reuse the same immutable mapping, with their own exact
+prepare/score identities. No remote Bliss DB, Python, audio, Lyrion
+or scanner access. Local independent reference checks remain mandatory.
+Remote artifact and snapshot intentionally retained on success AND
+failure; a disconnected SSH client is not proof of remote reap.
+Require explicit remote executable hash and existing verified SSH
+host key; no overwrite or auto-deployment. The reported phase times
+include SSH round trips and client process exit, not native-only
+or independent remote reap timings. CPU flag discovery is read-only;
+no Pi performance claim until actual target execution. Loopback SSH
+fixture exercises both anchor counts and 401 candidates with one
+remote copy. Existing normal local behaviour remains unchanged.
