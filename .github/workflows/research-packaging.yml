@@ -120,6 +120,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.qualify.outputs.commit }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.97.1
         with:
@@ -218,16 +219,31 @@ jobs:
           cd dist
           sha256sum --check "${{ matrix.asset }}.sha256"
           sha256sum --check SHA256SUMS
+      - name: Verify authorized full-library research source boundary
+        if: >-
+          matrix.target == 'aarch64-unknown-linux-gnu' &&
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.head_ref == 'feat/guidance-pi-arm64-full-library-research' &&
+          github.base_ref == 'feat/guidance-host-integration-handover'
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=bdabeedb4be567ce2f55e86b0ed16ed3e4ff32ef
+          git fetch --no-tags --depth=1 origin "$baseline"
+          test "$(git cat-file -t "$baseline")" = commit
+          test "$(git rev-parse HEAD^)" = "$baseline"
+          git diff --exit-code "$baseline" HEAD -- . ':!.github/workflows/research-packaging.yml' ':!docs/pi-arm64-full-library-research-artifact.md'
       - name: Upload approved short-lived Pi ARM64 research package
         if: >-
           matrix.target == 'aarch64-unknown-linux-gnu' &&
           github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
-          github.head_ref == 'feat/guidance-pi-arm64-research-artifact' &&
-          github.base_ref == 'feat/guidance-experimental-integration-baseline'
+          github.head_ref == 'feat/guidance-pi-arm64-full-library-research' &&
+          github.base_ref == 'feat/guidance-host-integration-handover'
         uses: actions/upload-artifact@v4
         with:
-          name: bliss-guidance-essentia-pi-arm64-research
+          name: bliss-guidance-essentia-pi-arm64-full-library-research
           path: dist/*
           retention-days: 7
           if-no-files-found: error
