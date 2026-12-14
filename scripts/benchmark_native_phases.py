@@ -166,6 +166,7 @@ def main():
     report={"schema":"essentia-synthetic-phase-timing-v1","status":"PASS",
             "feature_tracks":TRACKS,"feature_heads":2*TRACKS,"generation_bytes":db.stat().st_size,
             "runner_machine":platform.machine(),"runner_kernel":platform.release(),
+            "generation_sha256":sha,
             "repeats_per_group":REPEATS,"cache_policy":"warm_or_unspecified_no_eviction",
             "native_executable_sha256":digest(binary),"all_802_signals_per_session_verified":True,
             "source_unchanged":True,"actual_audio_or_pi":False,"groups":groups}

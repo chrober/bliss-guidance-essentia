@@ -85,3 +85,22 @@ is not Raspberry Pi 4B, no claim of thermal, storage or real-library
 qualification. No production source changes. The large real Lab HTTP
 gate independently failed with HTTP 413 before a native result; generic
 transport budget remains a host issue, not native score batching.
+
+### Native ARM64 measurement and SHA backend investigation
+
+Run 49371184159: identical synthetic 77,774,848-byte snapshot, 802
+signals per session, all checks PASS. ARM Neoverse-N2 (SHA2 flag present)
+median independent verification 203.499 ms, prepare/session 205.473/222.543
+ms (1 anchor), 205.976/243.644 ms (32 anchors). AMD EPYC runner verification
+42.679 ms, prepare/session 44.873/56.750 and 45.020/67.406 ms respectively.
+The pinned sha2 0.10.9 source (RustCrypto/hashes tag sha2-v0.10.9,
+sha2/src/sha256.rs and aarch64.rs) uses software on AArch64 unless asm is
+enabled; its assembly-enabled path checks CPU SHA2 support at runtime
+and falls back to software. No global +sha2 target flag. Compare unchanged
+baseline vs optional sha2/asm in an isolated detached worktree; explicitly
+reject unrelated dependency lock changes, record the experimental lock,
+run all native tests and compare exact fixture digests and scores. No
+experimental binary upload, no production dependency/feature change, no
+claim of license clearance. A Pi without SHA2 instructions will not gain
+hardware acceleration; verify actual CPU features separately. Cloud ARM
+performance does not predict physical Pi latency or storage behaviour.
