@@ -104,3 +104,16 @@ experimental binary upload, no production dependency/feature change, no
 claim of license clearance. A Pi without SHA2 instructions will not gain
 hardware acceleration; verify actual CPU features separately. Cloud ARM
 performance does not predict physical Pi latency or storage behaviour.
+
+### SHA experiment correction
+
+Run 49375101710 passed the locked baseline but stopped at the strict
+optional-dependency lock gate, before any experimental build. CLI-only
+metadata downloaded sha2-asm 0.6.4; the lock comparison did not find
+exactly one added package. The precise lock delta was not logged in
+that run. The detached experiment now explicitly enables asm in its
+own Cargo.toml, resolves and prints the lock delta before the same
+fail-closed package comparison, validates actual resolved SHA features,
+checks that only the intended manifest line changed, and retains both
+experimental manifest and lock as evidence. Main worktree remains
+unchanged. No relaxation of dependency admission or binary upload.

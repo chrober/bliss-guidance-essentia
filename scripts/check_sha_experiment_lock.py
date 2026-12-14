@@ -17,10 +17,10 @@ def verify(before,after):
     bv,b=load(before)
     av,a=load(after)
     if bv!=av or not b.keys()<=a.keys():
-        raise ValueError("lock version or existing package changed")
+        raise ValueError("lock version or existing package changed; removed: "+repr(sorted(b.keys()-a.keys())))
     added=a.keys()-b.keys()
     if len(added)!=1:
-        raise ValueError("expected exactly one optional dependency")
+        raise ValueError("expected exactly one optional dependency; added: "+repr(sorted(added)))
     key=next(iter(added))
     if (key[0]!="sha2-asm" or not key[2].startswith("registry+")
             or not a[key].get("checksum")):

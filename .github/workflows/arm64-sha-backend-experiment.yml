@@ -38,18 +38,39 @@ jobs:
           cd "$RUNNER_TEMP/sha-experiment"
           # Only this disposable experiment may resolve the optional dependency.
           # No production lock change; no experimental binaries are uploaded.
-          cargo metadata --format-version 1 --features sha2/asm > "$RUNNER_TEMP/sha-experiment-metadata.json"
+          # Explicit manifest feature forces lockfile resolution of the
+          # optional dependency; CLI-only metadata may not persist that graph.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("Cargo.toml")
+          original=p.read_text()
+          old='sha2 = "0.10"'
+          assert original.count(old)==1
+          p.write_text(original.replace(old, 'sha2 = { version = "0.10", features = ["asm"] }'))
+          PY
+          cargo metadata --format-version 1 > "$RUNNER_TEMP/sha-experiment-metadata.json"
+          git diff -- Cargo.toml Cargo.lock
           python3 "$GITHUB_WORKSPACE/scripts/check_sha_experiment_lock.py" "$GITHUB_WORKSPACE/Cargo.lock" Cargo.lock
-          git diff -- Cargo.lock
-          git diff --exit-code -- Cargo.toml src
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          data=json.loads((Path(os.environ["RUNNER_TEMP"])/"sha-experiment-metadata.json").read_text())
+          sha=next(p for p in data["packages"] if p["name"]=="sha2" and p["version"]=="0.10.9")
+          node=next(n for n in data["resolve"]["nodes"] if n["id"]==sha["id"])
+          assert "asm" in node["features"] and "force-soft" not in node["features"]
+          assert any(d["name"]=="sha2_asm" or d["name"]=="sha2-asm" for d in node["deps"])
+          original=(Path(os.environ["GITHUB_WORKSPACE"])/"Cargo.toml").read_text()
+          assert Path("Cargo.toml").read_text()==original.replace('sha2 = "0.10"', 'sha2 = { version = "0.10", features = ["asm"] }')
+          PY
+          git diff --exit-code -- src
       - name: Measure runtime-detected hardware backend
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/sha-experiment"
-          cargo build --locked --release --features sha2/asm --bin bliss-guidance-essentia
-          cargo test --locked --release --features sha2/asm --all-targets
+          cargo build --locked --release --bin bliss-guidance-essentia
+          cargo test --locked --release --all-targets
           python3 scripts/benchmark_native_phases.py --binary target/release/bliss-guidance-essentia --workspace "$RUNNER_TEMP/sha-asm"
-          ESSENTIA_SYNTHETIC_BENCH_RESOURCE="$RUNNER_TEMP/sha-asm/resource.json" cargo test --locked --release --features sha2/asm --bin bliss-guidance-essentia measure_large_snapshot_verification -- --ignored --nocapture | tee "$RUNNER_TEMP/sha-asm/hash-timing.log"
+          ESSENTIA_SYNTHETIC_BENCH_RESOURCE="$RUNNER_TEMP/sha-asm/resource.json" cargo test --locked --release --bin bliss-guidance-essentia measure_large_snapshot_verification -- --ignored --nocapture | tee "$RUNNER_TEMP/sha-asm/hash-timing.log"
       - name: Compare exact generation and preserve evidence only
         run: |
           set -euo pipefail
@@ -59,6 +80,7 @@ jobs:
           cp "$RUNNER_TEMP/sha-baseline/hash-timing.log" "$RUNNER_TEMP/sha-evidence/baseline-hash.log"
           cp "$RUNNER_TEMP/sha-asm/hash-timing.log" "$RUNNER_TEMP/sha-evidence/asm-hash.log"
           cp "$RUNNER_TEMP/sha-experiment/Cargo.lock" "$RUNNER_TEMP/sha-evidence/experimental-Cargo.lock"
+          cp "$RUNNER_TEMP/sha-experiment/Cargo.toml" "$RUNNER_TEMP/sha-evidence/experimental-Cargo.toml"
           python3 - <<'PY'
           import json, os, pathlib, statistics
           p=pathlib.Path(os.environ["RUNNER_TEMP"])/"sha-evidence"
