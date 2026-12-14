@@ -231,3 +231,18 @@ never treat version 0.1.0 alone as sufficient identity. Generic mixer
 3f6997b still rejects the 98,221-byte 401-candidate request with HTTP
 413; do not make a provider workaround. No further synthetic tuning
 unless real target evidence warrants it.
+
+### Physical full-library performance result
+
+The operator returned a PASS report from the explicitly authorized ARM64
+artifact at 9d2598f16862588fb2356ab5d1adf599a0bcf33f, packaging run
+49393360094. See [physical full-library results](physical-full-library-phase-results-2026-12-14.md).
+Prepare is the limiting measured phase on the 301,387,776-byte real
+snapshot: median 2557.742/2566.318 ms (1/32 anchors), versus total
+SSH session 2974.261/3227.057 ms. Native-only hash duration not isolated
+on this target; host deadlines not exercised. Pi reports no SHA2 CPU
+feature. Do not adopt optional asm solely for this target. Next isolate
+snapshot I/O and hashing on the existing retained generation, then
+assess a consumer-only generation projection or other measured
+optimization without weakening resource integrity. Generic 413 remains
+separate. No deadline relaxation, no new binary upload or deployment.
