@@ -1,5 +1,5 @@
 //! V3 wire/session boundary. Passive by default; active channels require explicit opt-in.
-use super::{error, experimental, handle, manifest, Provider, RESOURCE_KIND};
+use super::{error, experimental, handle, manifest, score, Provider, MAX_V3_CANDIDATES, RESOURCE_KIND};
 use bliss_playlist_guidance_spi::{
     negotiate_v3_report, validate_v3_score_context, validate_v3_scores, Anchor, GuidanceRequest,
     GuidanceResponse, GuidanceScope, ResourceDescriptor, V3ChannelDescriptor, V3GuidanceRequest,
@@ -15,6 +15,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+const BATCH_CAPABILITY: &str = "bounded_score_batches_v1";
 const MAX_SNAPSHOT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_LARGE_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -45,11 +46,12 @@ fn manifest_v3() -> V3Manifest {
         provider_id: old.provider_id,
         provider_version: old.provider_version,
         capabilities: vec!["global_candidate_guidance".into()],
+        max_candidates_per_score: std::num::NonZeroU32::new(MAX_V3_CANDIDATES as u32),
         channels: std::iter::once(V3ChannelDescriptor {
             channel: "essentia_experimental_shadow".into(),
             scopes: vec!["global".into()],
             supported_host_policies: vec![],
-            required_capabilities: vec![],
+            required_capabilities: vec![BATCH_CAPABILITY.into()],
         })
         .chain(
             experimental::CHANNELS
@@ -58,7 +60,7 @@ fn manifest_v3() -> V3Manifest {
                     channel: (*channel).into(),
                     scopes: vec!["global".into()],
                     supported_host_policies: vec![HostPolicyKind::BoundedInfluence],
-                    required_capabilities: vec![],
+                    required_capabilities: vec![BATCH_CAPABILITY.into()],
                 }),
         )
         .collect(),
@@ -363,6 +365,10 @@ impl Session {
                 candidates,
                 ..
             } if self.prepare.is_some() => {
+                if candidates.len() > MAX_V3_CANDIDATES {
+                    self.reset();
+                    return refusal("BOUNDED_CANDIDATE_BATCH_REQUIRED");
+                }
                 if validate_v3_score_context(self.prepare.as_ref().unwrap(), &request).is_err() {
                     return refusal("INVALID_CONTEXT");
                 }
@@ -378,16 +384,16 @@ impl Session {
                         context.clone(),
                         candidates.iter().map(|c| c.candidate.clone()).collect(),
                     )
-                } else {
-                    handle(
-                        &mut self.provider,
-                        GuidanceRequest::Score {
-                            spi_version: SPI_VERSION,
-                            request_id: request_id.clone(),
-                            context: context.clone(),
-                            candidates: candidates.iter().map(|c| c.candidate.clone()).collect(),
-                        },
+                } else if let Some(state) = self.provider.state.as_mut() {
+                    score(
+                        state,
+                        request_id.clone(),
+                        context.clone(),
+                        candidates.iter().map(|c| c.candidate.clone()).collect(),
+                        MAX_V3_CANDIDATES,
                     )
+                } else {
+                    return refusal("NO_PREPARED_SNAPSHOT");
                 };
                 if let Err(code) =
                     verify_held(self.snapshot.as_ref().unwrap(), self.large_stamp.as_ref())
@@ -426,6 +432,8 @@ mod tests {
             decode_v3_manifest(&encode(&manifest_v3()).unwrap(), super::super::PROVIDER).unwrap();
         assert_eq!(m.spi_version, 3);
         assert_eq!(m.channels.len(), 3);
+        assert_eq!(m.max_candidates_per_score.unwrap().get(), 200);
+        assert!(m.channels.iter().all(|c| c.required_capabilities.iter().any(|x| x == BATCH_CAPABILITY)));
         assert_eq!(
             m.channels
                 .iter()

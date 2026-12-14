@@ -39,3 +39,18 @@ Acceptance: identical snapshot+digest reaches v3 prepare; real Essentia child re
 ## Historical known-blocker gate (replaced by positive transport test)
 
 Workflow canonical-host-snapshot-gate.yml builds the existing native provider with its lock, creates only synthetic feature/Bliss rows and verifies direct exact-resource scoring with the existing independent reference. It checks out actual bliss-mixer pinned source, adds a test-only file in disposable checkout and runs cargo test --locked invoking its unchanged guidance::score. The test asserts the legacy envelope discards consistency and native provider returns IMMUTABLE_SNAPSHOT_REQUIRED, no signals or trace. A green run means the known incompatibility is reproduced safely, NOT host compatibility or activation. No full HTTP/Lyrion session, optimizer runtime test, real music, or distribution. Optimizer gap source-reviewed separately. After canonical changes, replace the negative gate with a positive acceptance gate against the new exact pins, do not keep pretending known old pins qualify new host. Current physical binary remains unchanged. Shared repository changes are owned by parallel migration work.
+
+## Bounded score batches (2026-12-14)
+
+Pin SPI 2c22d85 and mixer 3f6997b. Declare max_candidates_per_score=200
+and require bounded_score_batches_v1 on every v3 manifest channel.
+Selected channels fail negotiation without the capability. Preserve
+legacy internal v2 limit of 50; the v3 diagnostic shadow path now also
+allows 200 (one anchor + 200 lookups < feature store limit 256). Active
+path shares the same bound; v3 oversized score is a protocol error and
+invalidates prepared state rather than a silent partial success. Existing
+opt-in, generation verification, per-head abstention and similarity
+math unchanged. Older direct shadow-only sessions with no selected
+channels remain diagnostic-only. Update direct research harnesses to
+advertise the capability and obey the bound. Later batch diagnostic
+aggregation, optimizer batching, and live Pi performance remain open.

@@ -303,7 +303,7 @@ def smoke(binary, sidecar, bliss, pins, preview, limit, workdir, transport=None)
                  **{m+"_model_key":v for m,v in pins.items()}}
         describe={"type":"describe","spi_version":3,"protocol":"bliss-guidance-jsonl-v3",
                   "supported_scopes":["global"],"supported_host_policies":["bounded_influence"],
-                  "preparation_capabilities":[]}
+                  "preparation_capabilities":["bounded_score_batches_v1"]}
         prepare={"type":"prepare","spi_version":3,"job_id":job,"options":options,
             "artifacts":[{"kind":"essentia-exact-track-keys-v1","path":artifact_path,
                           "sha256":ah}],

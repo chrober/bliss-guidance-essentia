@@ -7,7 +7,7 @@ publish = false
 description = "Research-only Essentia similarity shadow provider for Bliss Guidance SPI v3"
 
 [dependencies]
-bliss-playlist-guidance-spi = { git = "https://github.com/chrober/bliss-playlist-guidance-spi", rev = "351e6a76c392bd7bee9967e0641e552383aaa817" }
+bliss-playlist-guidance-spi = { git = "https://github.com/chrober/bliss-playlist-guidance-spi", rev = "2c22d85c3ca8671a84eff204d11378d4e0d6415b" }
 essentia-similarity-core = { git = "https://github.com/chrober/essentia-similarity", rev = "eec0abcd7aecbe108a1a9da055a4151687d70bd1" }
 essentia-feature-store = { git = "https://github.com/chrober/essentia-similarity", rev = "eec0abcd7aecbe108a1a9da055a4151687d70bd1" }
 serde = { version = "1.0", features = ["derive"] }

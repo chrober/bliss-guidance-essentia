@@ -46,7 +46,7 @@ def main():
     import subprocess
     requests=[{"type":"describe","spi_version":3,"protocol":"bliss-guidance-jsonl-v3",
                "supported_scopes":["global","edge"],"supported_host_policies":["bounded_influence"],
-               "preparation_capabilities":[],"aggregation_capabilities":["bounded_signal_families_v1"]},
+               "preparation_capabilities":["bounded_score_batches_v1"],"aggregation_capabilities":["bounded_signal_families_v1"]},
               {"type":"prepare","spi_version":3,"job_id":job,"options":options,
                "resources":[resource],"artifacts":req["provider"]["artifacts"],
                "anchors":req["anchors"],"selected_channels":selections},

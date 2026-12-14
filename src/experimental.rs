@@ -3,7 +3,7 @@ use super::{diagnostics, neutral, prepare_with_identity_policy, Prepared, PROVID
 use essentia_feature_store::{ModelLookup, PinnedFeatureReader};
 use essentia_similarity_core::geometric_similarity;
 
-const MAX_ACTIVE_CANDIDATES: usize = 200;
+use super::MAX_V3_CANDIDATES;
 const MAX_ACTIVE_ANCHORS: usize = 32;
 use bliss_playlist_guidance_spi::{
     Anchor, ArtifactDescriptor, Candidate, GuidanceResponse, GuidanceScope, GuidanceSignal,
@@ -124,7 +124,7 @@ impl Active {
     ) -> GuidanceResponse {
         self.requests += 1;
         let n = candidates.len();
-        if !(1..=MAX_ACTIVE_CANDIDATES).contains(&n) {
+        if !(1..=MAX_V3_CANDIDATES).contains(&n) {
             return neutral(
                 request_id,
                 "BOUNDED_CANDIDATE_BATCH_REQUIRED",

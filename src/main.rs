@@ -27,6 +27,7 @@ const MAX_IDENTITIES: usize = 512;
 const MAX_GENERATION_IDENTITIES: usize = 4096;
 const MAX_GENERATION_ARTIFACT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_CANDIDATES: usize = 50;
+const MAX_V3_CANDIDATES: usize = 200;
 const MAX_LINE_BYTES: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -358,6 +359,7 @@ fn score(
     request_id: String,
     context: ScoreContext,
     candidates: Vec<Candidate>,
+    max_candidates: usize,
 ) -> GuidanceResponse {
     prepared.requests += 1;
     let requests = prepared.requests;
@@ -382,7 +384,7 @@ fn score(
             requests,
         );
     }
-    if !(1..=MAX_CANDIDATES).contains(&n) {
+    if !(1..=max_candidates).contains(&n) {
         return neutral(request_id, "BOUNDED_CANDIDATE_BATCH_REQUIRED", n, requests);
     }
     let mut seen = HashSet::new();
@@ -529,7 +531,7 @@ fn handle(provider: &mut Provider, request: GuidanceRequest) -> GuidanceResponse
                 return error("UNSUPPORTED_SPI_VERSION");
             }
             match provider.state.as_mut() {
-                Some(state) => score(state, request_id, context, candidates),
+                Some(state) => score(state, request_id, context, candidates, MAX_CANDIDATES),
                 None => neutral(request_id, "NO_PREPARED_SNAPSHOT", candidates.len(), 0),
             }
         }
