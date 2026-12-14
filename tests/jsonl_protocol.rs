@@ -94,7 +94,10 @@ impl Process {
         let manifest = decode_v3_manifest(&m.to_string(), "essentia-guidance").unwrap();
         assert_eq!(manifest.channels.len(), 3);
         assert_eq!(manifest.max_candidates_per_score.unwrap().get(), 200);
-        assert!(manifest.channels.iter().all(|c| c.required_capabilities.iter().any(|x| x == "bounded_score_batches_v1")));
+        assert!(manifest.channels.iter().all(|c| c
+            .required_capabilities
+            .iter()
+            .any(|x| x == "bounded_score_batches_v1")));
     }
     fn close(mut self) {
         let v = self.exchange(&json!({"type":"close","spi_version":3}));
@@ -397,10 +400,14 @@ fn old_host_cannot_activate_bounded_channels_and_oversized_score_fails_closed() 
     let f = fixture();
     let mut prep = f.prepare.clone();
     prep["options"] = json!({"experimental_guidance_opt_in":true,"experimental_preview_opt_in":true,"genre_model_key":"fixture-model"});
-    prep["selected_channels"] = json!([{"channel":"essentia_genre","policy":"bounded_influence","weight":0.0}]);
+    prep["selected_channels"] =
+        json!([{"channel":"essentia_genre","policy":"bounded_influence","weight":0.0}]);
     let mut old = Process::new();
     assert_eq!(old.exchange(&json!({"type":"describe","spi_version":3,"protocol":"bliss-guidance-jsonl-v3","supported_scopes":["global"],"supported_host_policies":["bounded_influence"],"preparation_capabilities":[]}))["type"], "manifest");
-    assert_eq!(old.exchange(&prep)["code"], "ACTIVE_CHANNEL_NEGOTIATION_FAILED");
+    assert_eq!(
+        old.exchange(&prep)["code"],
+        "ACTIVE_CHANNEL_NEGOTIATION_FAILED"
+    );
     old.close();
     let mut p = Process::new();
     p.describe();
@@ -411,8 +418,14 @@ fn old_host_cannot_activate_bounded_channels_and_oversized_score_fails_closed() 
         candidates.push(json!({"candidate_id":format!("missing-{i}")}));
     }
     assert_eq!(p.exchange(&request)["signals"].as_array().unwrap().len(), 1);
-    request["candidates"].as_array_mut().unwrap().push(json!({"candidate_id":"last"}));
-    assert_eq!(p.exchange(&request)["code"], "BOUNDED_CANDIDATE_BATCH_REQUIRED");
+    request["candidates"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"candidate_id":"last"}));
+    assert_eq!(
+        p.exchange(&request)["code"],
+        "BOUNDED_CANDIDATE_BATCH_REQUIRED"
+    );
     assert_eq!(p.exchange(&score(&["a"]))["type"], "error");
     p.close();
 }

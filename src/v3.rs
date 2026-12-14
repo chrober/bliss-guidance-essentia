@@ -1,5 +1,7 @@
 //! V3 wire/session boundary. Passive by default; active channels require explicit opt-in.
-use super::{error, experimental, handle, manifest, score, Provider, MAX_V3_CANDIDATES, RESOURCE_KIND};
+use super::{
+    error, experimental, handle, manifest, score, Provider, MAX_V3_CANDIDATES, RESOURCE_KIND,
+};
 use bliss_playlist_guidance_spi::{
     negotiate_v3_report, validate_v3_score_context, validate_v3_scores, Anchor, GuidanceRequest,
     GuidanceResponse, GuidanceScope, ResourceDescriptor, V3ChannelDescriptor, V3GuidanceRequest,
@@ -433,7 +435,10 @@ mod tests {
         assert_eq!(m.spi_version, 3);
         assert_eq!(m.channels.len(), 3);
         assert_eq!(m.max_candidates_per_score.unwrap().get(), 200);
-        assert!(m.channels.iter().all(|c| c.required_capabilities.iter().any(|x| x == BATCH_CAPABILITY)));
+        assert!(m.channels.iter().all(|c| c
+            .required_capabilities
+            .iter()
+            .any(|x| x == BATCH_CAPABILITY)));
         assert_eq!(
             m.channels
                 .iter()
