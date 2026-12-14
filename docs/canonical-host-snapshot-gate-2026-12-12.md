@@ -54,3 +54,18 @@ math unchanged. Older direct shadow-only sessions with no selected
 channels remain diagnostic-only. Update direct research harnesses to
 advertise the capability and obey the bound. Later batch diagnostic
 aggregation, optimizer batching, and live Pi performance remain open.
+
+## Synthetic native phase timing experiment
+
+A separate research CI workflow builds the unchanged runtime in release mode
+and exercises real JSONL sessions on a newly generated 65,136-track indexed
+synthetic sidecar, 401 candidates, 1 or 32 even-index anchors, both heads,
+zero-weight selection and 200/200/1 batches. Five repeated sessions per
+anchor count; exact 802 scores, confidence, lifecycle and source digest
+checked. Record describe/prepare/per-score/close/reap/session wall times.
+A separate ignored Rust unit test invokes the original verify_large helper
+five times on that exact snapshot, timing hashing plus file checks. These
+are independent measurements, not additive in-process instrumentation;
+do not subtract them to claim an exact residual. No cache eviction, no
+actual scanner schema beyond the consumer tables, no Pi/NAS, no host
+deadline changes, no runtime API changes or additional dependencies.

@@ -1,0 +1,37 @@
+name: Synthetic native preparation timing (research)
+on:
+  pull_request:
+    paths:
+      - 'scripts/benchmark_native_phases.py'
+      - '.github/workflows/native-phase-timing.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-timing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - name: Build release native provider
+        run: cargo build --locked --release --bin bliss-guidance-essentia
+      - name: Measure actual native JSONL phases and verify all scores
+        run: python3 scripts/benchmark_native_phases.py --binary target/release/bliss-guidance-essentia --workspace "$RUNNER_TEMP/essentia-phase-timing"
+      - name: Measure exact native snapshot verification separately
+        env:
+          ESSENTIA_SYNTHETIC_BENCH_RESOURCE: ${{ runner.temp }}/essentia-phase-timing/resource.json
+        run: |
+          set -euo pipefail
+          cargo test --locked --release --bin bliss-guidance-essentia measure_large_snapshot_verification -- --ignored --nocapture | tee "$RUNNER_TEMP/essentia-phase-timing/hash-timing.log"
+          grep '"schema":"essentia-synthetic-hash-timing-v1"' "$RUNNER_TEMP/essentia-phase-timing/hash-timing.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-native-phase-timing
+          path: |
+            ${{ runner.temp }}/essentia-phase-timing/timings.json
+            ${{ runner.temp }}/essentia-phase-timing/hash-timing.log
+          if-no-files-found: error
+          retention-days: 7

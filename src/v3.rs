@@ -448,6 +448,28 @@ mod tests {
         );
     }
 
+    // Explicit, ignored research measurement on the synthetic fixture.
+    // The production verify_large implementation is called unchanged.
+    #[test]
+    #[ignore = "requires synthetic phase benchmark resource.json"]
+    fn measure_large_snapshot_verification() {
+        let path = std::env::var("ESSENTIA_SYNTHETIC_BENCH_RESOURCE").unwrap();
+        let resource: V3ResourceDescriptor =
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            let verified = verify_large(&resource).expect("valid synthetic snapshot");
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert!(verified.size > MAX_SNAPSHOT_BYTES);
+            verify_held(&resource, Some(&verified)).unwrap();
+        }
+        println!(
+            "{}",
+            json!({"schema":"essentia-synthetic-hash-timing-v1","verify_large_ms":samples})
+        );
+    }
+
     #[test]
     fn snapshot_rejects_live_and_wrong_generation() {
         let resource = V3ResourceDescriptor {
