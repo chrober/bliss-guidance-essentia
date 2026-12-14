@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'scripts/verify_real_sidecar.py'
+      - 'scripts/benchmark_native_phases.py'
+      - 'scripts/benchmark_real_sidecar_phases.py'
       - 'tests/test_verify_real_sidecar.py'
       - '.github/workflows/real-sidecar-smoke.yml'
       - 'src/**'

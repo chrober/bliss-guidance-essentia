@@ -82,7 +82,9 @@ def unit_vector(raw, n):
     return tuple(x/norm for x in centered)
 
 
-def select_cohort(bliss, db, pins, preview, limit):
+def select_cohort(bliss, db, pins, preview, limit, anchor_count=2):
+    if not 1<=anchor_count<=32 or not 3<=limit<=401:
+        raise ValueError("unsupported benchmark cohort bound")
     if db.execute("PRAGMA user_version").fetchone()[0] != 3:
         raise ValueError("scanner schema v3 required")
     if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
@@ -131,18 +133,18 @@ def select_cohort(bliss, db, pins, preview, limit):
     conflicts = {k for k in shared if valid["genre"][k] != valid["moodtheme"][k]}
     both = sorted(shared-conflicts, key=order)
     # A full, known-coherent dual-head cohort first; add actual partial/unanalysed keys if present.
-    if len(both) < 3:
-        raise ValueError("need at least three eligible dual-head records")
-    complete = both[:limit+2]
-    chosen = complete[:2]
-    candidates = complete[2:2+max(1,limit-2)]
+    if len(both) < anchor_count+1:
+        raise ValueError("not enough eligible dual-head records for requested anchors")
+    complete = both[:limit+anchor_count]
+    chosen = complete[:anchor_count]
+    candidates = complete[anchor_count:anchor_count+max(1,limit-2)]
     remaining = eligible-set(chosen)-set(candidates)
     partial = sorted((set(valid["genre"]) ^ set(valid["moodtheme"])) & remaining, key=order)
     absent = sorted(remaining-set(valid["genre"])-set(valid["moodtheme"]), key=order)
     for pool in (partial, absent):
         if pool and len(candidates)<limit:
             candidates.append(pool[0])
-    candidates.extend(k for k in complete[2:] if k not in candidates and len(candidates)<limit)
+    candidates.extend(k for k in complete[anchor_count:] if k not in candidates and len(candidates)<limit)
     vectors = {}
     allowed = {}
     for key in chosen+candidates:

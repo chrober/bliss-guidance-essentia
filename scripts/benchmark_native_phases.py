@@ -94,7 +94,7 @@ def requests(root, resource, anchors):
     return describe, prepare, scores, batches
 
 
-def run(binary, request_set):
+def run(binary, request_set, verify_batch=None):
     describe, prepare, scores, batches = request_set
     start = time.perf_counter_ns()
     proc = subprocess.Popen([str(binary)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
@@ -123,12 +123,15 @@ def run(binary, request_set):
         for request,batch in zip(scores,batches):
             reply,ms=exchange(request,"scores")
             assert reply["request_id"]==request["request_id"]
-            expected={(f"track-{i}",c):(-1 if c=="essentia_mood" and i%2 else 1)
-                      for i in batch for c in ("essentia_genre","essentia_mood")}
-            for s in reply["signals"]:
-                value=expected.pop((s["candidate_id"],s["channel"]))
-                assert abs(s["score"]-value)<1e-10 and s["confidence"]==1 and s["scope"]=="global"
-            assert not expected
+            if verify_batch is not None:
+                verify_batch(reply,batch)
+            else:
+                expected={(f"track-{i}",c):(-1 if c=="essentia_mood" and i%2 else 1)
+                          for i in batch for c in ("essentia_genre","essentia_mood")}
+                for s in reply["signals"]:
+                    value=expected.pop((s["candidate_id"],s["channel"]))
+                    assert abs(s["score"]-value)<1e-10 and s["confidence"]==1 and s["scope"]=="global"
+                assert not expected
             score_ms.append(ms)
         _,close_ms=exchange({"type":"close","spi_version":3},"closed")
         proc.stdin.close()

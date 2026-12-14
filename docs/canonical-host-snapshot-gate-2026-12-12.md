@@ -117,3 +117,23 @@ fail-closed package comparison, validates actual resolved SHA features,
 checks that only the intended manifest line changed, and retains both
 experimental manifest and lock as evidence. Main worktree remains
 unchanged. No relaxation of dependency admission or binary upload.
+
+### Closed real-sidecar phase timing
+
+A separate local-only harness scripts/benchmark_real_sidecar_phases.py
+uses closed_copy and the existing independently checked real-sidecar
+cohort selection. Explicit model pins, preview and closed-snapshot
+opt-ins; no audio, live database, scanner, HTTP, SSH or player. Select
+up to 32 anchors and up to 401 exact candidates, reuse the same admitted
+cohort across requested nested anchor counts (default 1/32), 1..5
+fresh sessions per group. No silent reduction if the requested cohort
+is unavailable. Batch sizes 200/200/1 by default, full source digest,
+exact independent geometry/confidence checks and same-platform repeated
+signal map equality. Aggregate JSON only (including snapshot and binary
+hashes, no paths/keys/vectors). Copy/digest and independent-reference
+preparation are reported separately from native phase exchange times.
+Python validation overhead is included in full-session wall time, not
+in per-exchange phase times. No host deadline, cache eviction, actual
+catalog witness or Pi qualification. Windows/Linux actual-native tests
+reuse the bounded fixture and companion rejection. Local harness is
+ready for CI; no user-side execution or binary distribution assumed.
