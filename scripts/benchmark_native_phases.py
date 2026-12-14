@@ -94,11 +94,11 @@ def requests(root, resource, anchors):
     return describe, prepare, scores, batches
 
 
-def run(binary, request_set, verify_batch=None):
+def run(binary, request_set, verify_batch=None, process_env=None):
     describe, prepare, scores, batches = request_set
     start = time.perf_counter_ns()
     proc = subprocess.Popen([str(binary)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE)
+                            stderr=subprocess.PIPE,env=process_env)
     # A bounded, real child; never release resources while still alive.
     watchdog = threading.Timer(30, proc.kill)
     watchdog.start()

@@ -5,6 +5,8 @@ on:
       - '.github/workflows/arm64-sha-backend-experiment.yml'
       - 'scripts/benchmark_native_phases.py'
       - 'scripts/check_sha_experiment_lock.py'
+      - 'scripts/verify_sha_runtime_fallback.py'
+      - 'tests/sha_fallback/mask_hwcap.c'
   workflow_dispatch:
 permissions:
   contents: read
@@ -71,12 +73,23 @@ jobs:
           cargo test --locked --release --all-targets
           python3 scripts/benchmark_native_phases.py --binary target/release/bliss-guidance-essentia --workspace "$RUNNER_TEMP/sha-asm"
           ESSENTIA_SYNTHETIC_BENCH_RESOURCE="$RUNNER_TEMP/sha-asm/resource.json" cargo test --locked --release --bin bliss-guidance-essentia measure_large_snapshot_verification -- --ignored --nocapture | tee "$RUNNER_TEMP/sha-asm/hash-timing.log"
+      - name: Exercise actual runtime CPU detection with SHA2 HWCAP masked
+        run: |
+          set -euo pipefail
+          # Test-only LD_PRELOAD; not a different CPU, never distributed.
+          gcc -Wall -Wextra -Werror -fPIC -shared tests/sha_fallback/mask_hwcap.c -o "$RUNNER_TEMP/mask-hwcap.so" -ldl
+          python3 scripts/verify_sha_runtime_fallback.py \
+            --binary "$RUNNER_TEMP/sha-experiment/target/release/bliss-guidance-essentia" \
+            --resource "$RUNNER_TEMP/sha-asm/resource.json" \
+            --interposer "$RUNNER_TEMP/mask-hwcap.so" \
+            --workspace "$RUNNER_TEMP/sha-fallback"
       - name: Compare exact generation and preserve evidence only
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/sha-evidence"
           cp "$RUNNER_TEMP/sha-baseline/timings.json" "$RUNNER_TEMP/sha-evidence/baseline.json"
           cp "$RUNNER_TEMP/sha-asm/timings.json" "$RUNNER_TEMP/sha-evidence/asm.json"
+          cp "$RUNNER_TEMP/sha-fallback/fallback.json" "$RUNNER_TEMP/sha-evidence/fallback.json"
           cp "$RUNNER_TEMP/sha-baseline/hash-timing.log" "$RUNNER_TEMP/sha-evidence/baseline-hash.log"
           cp "$RUNNER_TEMP/sha-asm/hash-timing.log" "$RUNNER_TEMP/sha-evidence/asm-hash.log"
           cp "$RUNNER_TEMP/sha-experiment/Cargo.lock" "$RUNNER_TEMP/sha-evidence/experimental-Cargo.lock"
@@ -85,17 +98,26 @@ jobs:
           import json, os, pathlib, statistics
           p=pathlib.Path(os.environ["RUNNER_TEMP"])/"sha-evidence"
           b,a=(json.loads((p/f"{x}.json").read_text()) for x in ("baseline","asm"))
-          assert b["generation_sha256"]==a["generation_sha256"]
+          f=json.loads((p/"fallback.json").read_text())
+          assert b["generation_sha256"]==a["generation_sha256"]==f["generation_sha256"]
+          assert a["native_executable_sha256"]==f["native_executable_sha256"]
+          assert f["status"]=="PASS" and f["masked_hwcap_observed_per_session"]
+          assert f["all_802_signals_per_session_verified"] and f["source_unchanged"]
+          assert f["sessions"]==10 and not f["physical_non_sha2_cpu_test"]
           assert b["generation_bytes"]==a["generation_bytes"]
           assert b["all_802_signals_per_session_verified"] and a["all_802_signals_per_session_verified"]
           assert b["source_unchanged"] and a["source_unchanged"]
-          out={"same_generation":True,"production_lock_unchanged":True,"groups":[]}
+          out={"same_generation":True,"production_lock_unchanged":True,
+               "runtime_hwcap_mask_gate_passed":True,"physical_non_sha2_cpu_test":False,"groups":[]}
           for bg,ag in zip(b["groups"],a["groups"],strict=True):
               assert bg["anchors"]==ag["anchors"]
               row={"anchors":bg["anchors"]}
               for phase in ("prepare_ms","session_ms"):
                   old,new=(statistics.median(s[phase] for s in g["samples"]) for g in (bg,ag))
                   row[phase]={"baseline":old,"asm":new,"speedup":old/new}
+              fg=next(g for g in f["groups"] if g["anchors"]==bg["anchors"])
+              row["masked_fallback_prepare_ms"]=fg["median_prepare_ms"]
+              row["masked_fallback_session_ms"]=fg["median_session_ms"]
               out["groups"].append(row)
           for mode in ("baseline","asm"):
               lines=(p/f"{mode}-hash.log").read_text().splitlines()

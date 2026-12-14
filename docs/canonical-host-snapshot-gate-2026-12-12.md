@@ -166,3 +166,24 @@ sufficient for feature discovery without scanner interruption.
 The 401-candidate real HTTP test is still blocked by generic 413
 handling; no host edits. Real-sidecar local phase harness added at
 7bd6f0e and batched test at b6cd984; new CI pending.
+
+### Runtime fallback qualification gate
+
+All seven workflows at 2997edd passed, including the new Windows/Linux
+real-sidecar phase harness with 401 candidates and 32 anchors. Mixer
+pin remains 3f6997b; large HTTP still fails at 413. The pinned cpufeatures
+0.2.17 source (RustCrypto/utils tag cpufeatures-v0.2.17,
+cpufeatures/src/aarch64.rs) uses libc getauxval(AT_HWCAP) and HWCAP_SHA2
+unless compile-time features force the branch. Add an explicitly
+research-only Linux/AArch64 LD_PRELOAD test interposer that masks only
+HWCAP_SHA2 from the actual provider child, with positive per-child
+marker evidence. No global compile target feature and no production
+runtime changes. Use the same assembly-enabled binary, generation and
+independent expected 802 signals as in the measured A/B study. Five
+fresh sessions for 1 and 32 anchors; verify unchanged snapshot and
+binary digests. Report timings separately. This tests the real runtime
+capability-detection path, not physical absence of the instruction;
+it cannot prove no illegal instructions on an older physical CPU.
+Never distribute the interposer or experimental binaries. No changes
+to the reviewed Cargo manifest/lock or source inventory. Physical
+Pi feature flags and timing remain required before any adoption.
