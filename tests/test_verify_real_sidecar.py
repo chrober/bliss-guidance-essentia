@@ -16,11 +16,11 @@ spec.loader.exec_module(smoke)
 
 
 class SmokeTest(unittest.TestCase):
-    def fixture(self,root):
+    def fixture(self,root,count=8):
         bliss,side=root/"bliss.db",root/"side.db"
         with smoke.closing(sqlite3.connect(bliss)) as b:
             b.execute("CREATE TABLE TracksV2(File TEXT, Ignore INTEGER)")
-            b.executemany("INSERT INTO TracksV2 VALUES(?,0)",[(f"music/{i}.flac",) for i in range(8)])
+            b.executemany("INSERT INTO TracksV2 VALUES(?,0)",[(f"music/{i}.flac",) for i in range(count)])
             b.commit()
         with smoke.closing(sqlite3.connect(side)) as s:
             s.executescript("""PRAGMA user_version=3;
@@ -33,8 +33,8 @@ class SmokeTest(unittest.TestCase):
             for model,(_,cap,n) in smoke.HEADS.items():
                 s.execute("INSERT INTO feature_models VALUES(?,?,?,?,0)",
                           (model+"-pin","pre","mean",smoke.json.dumps([f"L{i}" for i in range(n)])))
-                for i in range(7):
-                    if i==6 and model=="moodtheme": continue
+                for i in range(count-1):
+                    if i==count-2 and model=="moodtheme": continue
                     key=f"music/{i}.flac"
                     raw=struct.pack("<"+"f"*n,*[((j+i*3)%n)/100 for j in range(n)])
                     s.execute("INSERT INTO feature_tracks VALUES(?,?,?,?,?,?)",
@@ -93,6 +93,26 @@ class SmokeTest(unittest.TestCase):
                 Path(str(s)+"-wal").touch()
                 with self.assertRaises(ValueError):
                     benchmark(*args)
+        finally:
+            sys.path.pop(0)
+
+    @unittest.skipUnless(os.environ.get("ESSENTIA_NATIVE_SMOKE_BIN"),"native process not configured")
+    def test_real_phase_timing_batched_cohort(self):
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+        try:
+            from benchmark_real_sidecar_phases import benchmark
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                b,s=self.fixture(root,450)
+                report=benchmark(Path(os.environ["ESSENTIA_NATIVE_SMOKE_BIN"]),s,b,
+                    {m:m+"-pin" for m in smoke.HEADS},True,401,[1,32],1,root)
+                self.assertEqual(report["status"],"PASS")
+                self.assertEqual(report["candidate_head_coverage"],{"0":1,"1":1,"2":399})
+                self.assertEqual([g["anchors"] for g in report["groups"]],[1,32])
+                self.assertTrue(all(g["candidates"]==401 and g["batches"]==[200,200,1]
+                                    for g in report["groups"]))
+                self.assertTrue(report["independent_geometry_and_confidence_match"])
+                self.assertTrue(report["source_databases_unchanged"])
         finally:
             sys.path.pop(0)
 
