@@ -137,3 +137,32 @@ in per-exchange phase times. No host deadline, cache eviction, actual
 catalog witness or Pi qualification. Windows/Linux actual-native tests
 reuse the bounded fixture and companion rejection. Local harness is
 ready for CI; no user-side execution or binary distribution assumed.
+
+### Measured SHA A/B result (2026-12-14)
+
+Corrected experiment at ce1f4fd, run 49378805850/job 151971470536,
+PASS. Only sha2-asm 0.6.4 added to the disposable lock, checksum
+b845214d6175804686b2bd482bcffe96651bb2d1200742b712003504a2dac1ab.
+Production lock unchanged. Same generation digest, all independent
+802 signals per session verified, 15+7 normal native tests passed
+(one separate ignored timing test executed explicitly). Medians (ms):
+
+| Metric | Baseline | asm |
+|---|---:|---:|
+| verify_large | 202.494016 | 56.392858 |
+| 1 anchor prepare | 204.750 | 58.209 |
+| 1 anchor session | 221.442 | 74.759 |
+| 32 anchor prepare | 204.831 | 58.444 |
+| 32 anchor session | 240.791 | 94.468 |
+
+Approx. 3.59x verification speedup on this SHA2-capable Neoverse-N2
+runner. No change to generation integrity or similarity algorithm.
+Keep this research-only until CPU fallback, dependency/source/license
+inventory, supported build matrix and target platform qualification
+are reviewed. Pi 4B CPU flags not yet measured in this workstream;
+no Pi acceleration claim. Do not schedule simultaneous physical
+benchmarks with the analyser. A read-only /proc/cpuinfo query is
+sufficient for feature discovery without scanner interruption.
+The 401-candidate real HTTP test is still blocked by generic 413
+handling; no host edits. Real-sidecar local phase harness added at
+7bd6f0e and batched test at b6cd984; new CI pending.
