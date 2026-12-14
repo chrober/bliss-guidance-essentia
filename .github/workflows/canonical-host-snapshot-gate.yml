@@ -36,9 +36,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p _canonical_mixer/tests
-          cp tests/upstream_host_contract/essentia_snapshot.rs _canonical_mixer/tests/essentia_snapshot.rs
+          mkdir -p _canonical_mixer/examples
+          cp tests/upstream_host_contract/essentia_snapshot.rs _canonical_mixer/examples/essentia_snapshot.rs
           export ESSENTIA_HOST_REQUEST="$RUNNER_TEMP/essentia-host-fixture/host-request.json"
           cd _canonical_mixer
-          cargo test --locked --test essentia_snapshot pinned_host_preserves_snapshot_and_scores_real_provider -- --nocapture
+          cargo run --locked --example essentia_snapshot
           git diff --exit-code -- src Cargo.toml Cargo.lock

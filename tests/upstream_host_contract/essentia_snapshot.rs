@@ -28,8 +28,9 @@ fn signal_map(values: &Value) -> BTreeMap<(String, String), (f64, f64)> {
     result
 }
 
-#[test]
-fn pinned_host_preserves_snapshot_and_scores_real_provider() {
+// Compile as a test-only example, not with cfg(test): upstream guidance.rs
+// includes its own tests referencing the mixer's binary-root api module.
+fn main() {
     let raw = request();
     let resource = raw["provider"]["resources_v3"][0].clone();
     assert_eq!(resource["consistency"]["kind"], "snapshot");
