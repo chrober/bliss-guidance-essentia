@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 import tarfile
 import zipfile
 
-LOCK_SHA = "32ea6f06426878345431fc4577ef8acc7635c50d9e36b19886bd8e3553572dee"
+LOCK_SHA = "74d129837c5cc030ab1bcd408324d906e4e5be09b1ba0763a3fd6a2760d42b0b"
 MIT_NOTICE = "third-party-licenses/essentia-similarity-MIT.txt"
 MIT_BLOB = "1f0fae5ac30d0003ba06f47d1f24097e94f22d84"
 ESSENTIA_SOURCE = "git+https://github.com/chrober/essentia-similarity?rev=eec0abcd7aecbe108a1a9da055a4151687d70bd1#eec0abcd7aecbe108a1a9da055a4151687d70bd1"

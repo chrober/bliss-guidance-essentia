@@ -15,3 +15,17 @@ The archive contains bundled SQLite 3.46.0 amalgamation and header in libsqlite3
 The source job now validates the exact reviewed lock hash, inventory counts, notice bytes, upstream MIT blob, regular archive members, SQLite sources and absence of unexpected compiled/model payloads. Each target job downloads that same run's source/notice artifact, verifies checksums and commit, and stages matching source, notices, binary, licence and provenance together. Linux jobs also generate an ELF ABI report for physical Pi compatibility review. The dependency graph is locked; any lock or licensing inventory change requires explicit review rather than silently accepting it.
 
 Binary upload is still disabled. Source-only artifact retention remains seven days. A future paired research artifact upload must retain the matching source/notice bundle and exact provenance; no release or extension feed update is authorized here. Physical Raspberry Pi ABI/runtime, final distribution approval, full toolchain/image pinning and canonical host integration remain outstanding. No claim of comprehensive legal clearance (including platform runtime redistribution or all transitive source rights). For local development, build from the pinned source with cargo build --locked --release.
+
+## SPI batching dependency review — 2026-12-14
+
+The packaging gate correctly refused the changed lock. Compared the exact
+prior reviewed lock (32ea6f06426878345431fc4577ef8acc7635c50d9e36b19886bd8e3553572dee) with the new lock
+(74d129837c5cc030ab1bcd408324d906e4e5be09b1ba0763a3fd6a2760d42b0b): the only change is the SPI git revision
+351e6a76 -> 2c22d85c (both rev and resolved commit in its source URL).
+The upstream SPI Cargo.toml and LICENSE are byte-identical across those
+pins; package name/version, serde dependencies and GPL-3.0-only remain
+unchanged. Compared upstream commit range: docs, schemas, library and
+tests only. No package or checksum addition/removal. Advance the exact
+reviewed hash, retain all 53-package license-count, source and notice
+checks. Fresh archive qualification required; binary upload remains
+disabled, no legal clearance or public release authorization.
