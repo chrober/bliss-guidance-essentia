@@ -30,3 +30,30 @@ timing and exact native signal maps on real inputs still required;
 production publication must preserve separately verifiable source
 provenance and lease semantics. Never treat a projection digest as
 the original analyser generation digest. No change to native SHA checks.
+
+## Physical I/O profile and qualified projection (2026-12-15)
+
+Operator report essentia-pi-snapshot-io-profile-v1 PASS, same retained
+301387776-byte generation as physical full-library timing; SHA-256
+verified, no remote writes. Pi /proc/uptime 10 ms resolution, three
+warm/unspecified-cache sequential reads 130/130/140 ms and sha256sum
+4790/4790/4790 ms. Median throughput ~2211 MiB/s and 60 MiB/s,
+respectively. These are warm-cache observations, not SD-card throughput.
+sha256sum is NOT the Rust native backend; do not subtract its time from
+native Prepare or infer a native hash duration. Pre/post 61.8/64.7 C,
+throttle flag unchanged 0xe0000 (historical), load average 0.19/0.43
+(one minute). Results support CPU hashing as the main optimization
+candidate rather than storage I/O. No cache invalidation or thermal stress.
+
+All seven workflows at 53384683d9567cd6b74498861d5e3519923907f1 passed,
+including local Windows/Linux projection row equality, cohort/reference
+parity, native source/projection independent score validation and
+OpenSSH smoke (49502780698). Native scores independently match the
+reference tolerance; exact bitwise cross-projection comparison not yet
+performed. Next create the private local projection from the actual
+closed source, require full row/type/blob equality and report actual
+size. No private source upload; no new native binary, Pi transfer or
+benchmark until projection size is known. Current physical executable
+can be reused for a later research-only projection benchmark, subject
+to the same exact hash and closed-input guards. No SHA dependency change,
+publication or production claim.
