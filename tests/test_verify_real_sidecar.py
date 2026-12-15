@@ -43,6 +43,62 @@ class SmokeTest(unittest.TestCase):
             s.commit()
         return bliss,side
 
+    def test_research_projection_exact_rows(self):
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+        try:
+            from project_guidance_snapshot import project
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                b,s=self.fixture(root,450)
+                with smoke.closing(sqlite3.connect(s)) as db:
+                    db.execute("CREATE TABLE analysis_history (payload BLOB)")
+                    db.execute("INSERT INTO analysis_history VALUES (zeroblob(1048576))")
+                    # Retain stale state and an unselected retired model.
+                    db.execute("UPDATE feature_track_state SET model_key='stale' WHERE track_file='music/100.flac' AND model_id='genre'")
+                    db.execute("INSERT INTO feature_models VALUES ('retired','old','mean','[]',0)")
+                    db.commit()
+                pins={m:m+"-pin" for m in smoke.HEADS}
+                output=root/"projected"
+                report=project(s,output)
+                self.assertTrue(report["source_unchanged"])
+                self.assertEqual(report["rows_verified"]["feature_models"],3)
+                self.assertEqual(report["rows_verified"]["feature_tracks"],897)
+                self.assertLess(report["projection_bytes"],report["source_bytes"])
+                self.assertFalse(report["native_signal_parity_verified"])
+                with smoke.closing(smoke.readonly(b)) as bc, smoke.closing(smoke.readonly(s)) as sc, smoke.closing(smoke.readonly(output/"guidance-projection.sqlite")) as pc:
+                    self.assertEqual(smoke.select_cohort(bc,sc,pins,True,401,32),
+                                     smoke.select_cohort(bc,pc,pins,True,401,32))
+                with self.assertRaises(ValueError):
+                    project(s,output)
+                Path(str(s)+"-wal").touch()
+                with self.assertRaises(ValueError):
+                    project(s,root/"bad")
+        finally:
+            sys.path.pop(0)
+
+    @unittest.skipUnless(os.environ.get("ESSENTIA_NATIVE_SMOKE_BIN"),"native process not configured")
+    def test_research_projection_native_parity(self):
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+        try:
+            from project_guidance_snapshot import project
+            from benchmark_real_sidecar_phases import benchmark
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                b,s=self.fixture(root,450)
+                output=root/"projected"
+                project(s,output)
+                binary=Path(os.environ["ESSENTIA_NATIVE_SMOKE_BIN"])
+                pins={m:m+"-pin" for m in smoke.HEADS}
+                original=benchmark(binary,s,b,pins,True,401,[1,32],1,root)
+                compact=benchmark(binary,output/"guidance-projection.sqlite",b,pins,True,401,[1,32],1,root)
+                self.assertEqual(original["candidate_head_coverage"],compact["candidate_head_coverage"])
+                self.assertTrue(original["independent_geometry_and_confidence_match"])
+                self.assertTrue(compact["independent_geometry_and_confidence_match"])
+                self.assertEqual([g["emitted_signals"] for g in original["groups"]],
+                                 [g["emitted_signals"] for g in compact["groups"]])
+        finally:
+            sys.path.pop(0)
+
     def test_selection_and_companion_guard(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
