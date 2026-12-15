@@ -1,0 +1,13 @@
+# Physical Pi real-feature scoring result — 2026-12-12
+
+User-operated Windows reference harness at d16d807c2521ab9097b41d6789a7920040627796, executing the previously qualified ARM64 binary from 9c77b4857d82faa68062401450487b7cfbd0b08e (workflow 48963712045) on physical Raspberry Pi 4B/piCorePlayer 11.1.0, GNU AArch64/glibc 2.40. Existing SSH authentication and verified persistent workspace; no Python or Bliss database on Pi, no rebuild or runtime extension. Actual harness CI 48965726183 passed on Windows and Linux including real SSH/SCP loopback; native CI 48965726188 and paired packaging 48965726229 all passed.
+
+## Aggregate user-reported evidence
+
+Report schema essentia-native-real-sidecar-smoke-v1, PASS. Closed historical R6 240-track sidecar and corresponding historical Bliss database on Windows, two anchors, 200 candidates, 203 score requests. 199 Genre and 199 Mood primary-batch signals, 199 complete dual-head candidates, zero partial and one unavailable. Independent Python geometry/confidence match, batch/order/singleton invariance, unchanged local sources and remote feature/identity snapshots/executable all true. Remote Bliss database transferred=false. All reported coverage/conformance metrics match the prior Windows run. That run did not retain input hashes in its aggregate report; this is not proof of identical historical bytes or exact bitwise cross-platform signal equality.
+
+SSH session wall time 0.542 seconds, including connection setup, request/response transport, native prepare, scoring and close. Native-only time not measured (null). Earlier Windows local native session 0.545 seconds; these have different timing boundaries and are not directly comparable or a platform speed ranking. Upload, independent reference computation and post-session checks excluded. No production-scale timing, musical relevance claim, audio content attestation, actual live LMS Track objects or catalog generation witness. No active scan access, plugin activation, restart or playback changes.
+
+## Next integration gate
+
+Native technical conformance on physical Pi is complete for this bounded research workload. Reuse the already imported closed feature snapshot; do not repeat scanning or rebuild the native executable merely for another standalone smoke. Provider-owned generation publication and actual LMS/Bliss identity mapping on the physical server remain separate, followed by canonical v3 host integration and the first Lab pilot. Shared host/kit branches still have no canonical Perl v3 migration visible at this audit. Preserve disabled normal discovery until the actual contract is available. Full-library scan continues independently. No private paths, host identity, user metadata, raw vectors or track IDs committed.

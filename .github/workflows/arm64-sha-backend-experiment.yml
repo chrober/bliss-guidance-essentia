@@ -1,0 +1,135 @@
+name: ARM64 SHA256 backend experiment (research only)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/arm64-sha-backend-experiment.yml'
+      - 'scripts/benchmark_native_phases.py'
+      - 'scripts/check_sha_experiment_lock.py'
+      - 'scripts/verify_sha_runtime_fallback.py'
+      - 'tests/sha_fallback/mask_hwcap.c'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare-backends:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - name: Record actual hardware capabilities
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          lscpu
+          grep -m1 '^Features' /proc/cpuinfo
+          rustc -Vv
+      - name: Locked baseline, unchanged distribution inputs
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --bin bliss-guidance-essentia
+          python3 scripts/benchmark_native_phases.py --binary target/release/bliss-guidance-essentia --workspace "$RUNNER_TEMP/sha-baseline"
+          ESSENTIA_SYNTHETIC_BENCH_RESOURCE="$RUNNER_TEMP/sha-baseline/resource.json" cargo test --locked --release --bin bliss-guidance-essentia measure_large_snapshot_verification -- --ignored --nocapture | tee "$RUNNER_TEMP/sha-baseline/hash-timing.log"
+          git diff --exit-code -- Cargo.lock Cargo.toml src
+      - name: Resolve optional assembly dependency in disposable detached worktree
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/sha-experiment" HEAD
+          cd "$RUNNER_TEMP/sha-experiment"
+          # Only this disposable experiment may resolve the optional dependency.
+          # No production lock change; no experimental binaries are uploaded.
+          # Explicit manifest feature forces lockfile resolution of the
+          # optional dependency; CLI-only metadata may not persist that graph.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("Cargo.toml")
+          original=p.read_text()
+          old='sha2 = "0.10"'
+          assert original.count(old)==1
+          p.write_text(original.replace(old, 'sha2 = { version = "0.10", features = ["asm"] }'))
+          PY
+          cargo metadata --format-version 1 > "$RUNNER_TEMP/sha-experiment-metadata.json"
+          git diff -- Cargo.toml Cargo.lock
+          python3 "$GITHUB_WORKSPACE/scripts/check_sha_experiment_lock.py" "$GITHUB_WORKSPACE/Cargo.lock" Cargo.lock
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          data=json.loads((Path(os.environ["RUNNER_TEMP"])/"sha-experiment-metadata.json").read_text())
+          sha=next(p for p in data["packages"] if p["name"]=="sha2" and p["version"]=="0.10.9")
+          node=next(n for n in data["resolve"]["nodes"] if n["id"]==sha["id"])
+          assert "asm" in node["features"] and "force-soft" not in node["features"]
+          assert any(d["name"]=="sha2_asm" or d["name"]=="sha2-asm" for d in node["deps"])
+          original=(Path(os.environ["GITHUB_WORKSPACE"])/"Cargo.toml").read_text()
+          assert Path("Cargo.toml").read_text()==original.replace('sha2 = "0.10"', 'sha2 = { version = "0.10", features = ["asm"] }')
+          PY
+          git diff --exit-code -- src
+      - name: Measure runtime-detected hardware backend
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/sha-experiment"
+          cargo build --locked --release --bin bliss-guidance-essentia
+          cargo test --locked --release --all-targets
+          python3 scripts/benchmark_native_phases.py --binary target/release/bliss-guidance-essentia --workspace "$RUNNER_TEMP/sha-asm"
+          ESSENTIA_SYNTHETIC_BENCH_RESOURCE="$RUNNER_TEMP/sha-asm/resource.json" cargo test --locked --release --bin bliss-guidance-essentia measure_large_snapshot_verification -- --ignored --nocapture | tee "$RUNNER_TEMP/sha-asm/hash-timing.log"
+      - name: Exercise actual runtime CPU detection with SHA2 HWCAP masked
+        run: |
+          set -euo pipefail
+          # Test-only LD_PRELOAD; not a different CPU, never distributed.
+          gcc -Wall -Wextra -Werror -fPIC -shared tests/sha_fallback/mask_hwcap.c -o "$RUNNER_TEMP/mask-hwcap.so" -ldl
+          python3 scripts/verify_sha_runtime_fallback.py \
+            --binary "$RUNNER_TEMP/sha-experiment/target/release/bliss-guidance-essentia" \
+            --resource "$RUNNER_TEMP/sha-asm/resource.json" \
+            --interposer "$RUNNER_TEMP/mask-hwcap.so" \
+            --workspace "$RUNNER_TEMP/sha-fallback"
+      - name: Compare exact generation and preserve evidence only
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/sha-evidence"
+          cp "$RUNNER_TEMP/sha-baseline/timings.json" "$RUNNER_TEMP/sha-evidence/baseline.json"
+          cp "$RUNNER_TEMP/sha-asm/timings.json" "$RUNNER_TEMP/sha-evidence/asm.json"
+          cp "$RUNNER_TEMP/sha-fallback/fallback.json" "$RUNNER_TEMP/sha-evidence/fallback.json"
+          cp "$RUNNER_TEMP/sha-baseline/hash-timing.log" "$RUNNER_TEMP/sha-evidence/baseline-hash.log"
+          cp "$RUNNER_TEMP/sha-asm/hash-timing.log" "$RUNNER_TEMP/sha-evidence/asm-hash.log"
+          cp "$RUNNER_TEMP/sha-experiment/Cargo.lock" "$RUNNER_TEMP/sha-evidence/experimental-Cargo.lock"
+          cp "$RUNNER_TEMP/sha-experiment/Cargo.toml" "$RUNNER_TEMP/sha-evidence/experimental-Cargo.toml"
+          python3 - <<'PY'
+          import json, os, pathlib, statistics
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"sha-evidence"
+          b,a=(json.loads((p/f"{x}.json").read_text()) for x in ("baseline","asm"))
+          f=json.loads((p/"fallback.json").read_text())
+          assert b["generation_sha256"]==a["generation_sha256"]==f["generation_sha256"]
+          assert a["native_executable_sha256"]==f["native_executable_sha256"]
+          assert f["status"]=="PASS" and f["masked_hwcap_observed_per_session"]
+          assert f["all_802_signals_per_session_verified"] and f["source_unchanged"]
+          assert f["sessions"]==10 and not f["physical_non_sha2_cpu_test"]
+          assert b["generation_bytes"]==a["generation_bytes"]
+          assert b["all_802_signals_per_session_verified"] and a["all_802_signals_per_session_verified"]
+          assert b["source_unchanged"] and a["source_unchanged"]
+          out={"same_generation":True,"production_lock_unchanged":True,
+               "runtime_hwcap_mask_gate_passed":True,"physical_non_sha2_cpu_test":False,"groups":[]}
+          for bg,ag in zip(b["groups"],a["groups"],strict=True):
+              assert bg["anchors"]==ag["anchors"]
+              row={"anchors":bg["anchors"]}
+              for phase in ("prepare_ms","session_ms"):
+                  old,new=(statistics.median(s[phase] for s in g["samples"]) for g in (bg,ag))
+                  row[phase]={"baseline":old,"asm":new,"speedup":old/new}
+              fg=next(g for g in f["groups"] if g["anchors"]==bg["anchors"])
+              row["masked_fallback_prepare_ms"]=fg["median_prepare_ms"]
+              row["masked_fallback_session_ms"]=fg["median_session_ms"]
+              out["groups"].append(row)
+          for mode in ("baseline","asm"):
+              lines=(p/f"{mode}-hash.log").read_text().splitlines()
+              row=next(json.loads(l) for l in lines if l.startswith('{"schema":"essentia-synthetic-hash-timing-v1"'))
+              out[mode+"_verify_large_median_ms"]=statistics.median(row["verify_large_ms"])
+          (p/"comparison.json").write_text(json.dumps(out,indent=2)+"\n")
+          print(json.dumps(out,indent=2))
+          PY
+          git diff --exit-code -- Cargo.lock Cargo.toml src
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm64-sha-backend-research-evidence
+          path: ${{ runner.temp }}/sha-evidence/*
+          retention-days: 7
+          if-no-files-found: error

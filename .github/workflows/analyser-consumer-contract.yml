@@ -1,0 +1,41 @@
+name: Pinned analyser v3 consumer compatibility
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/analyser-consumer-contract.yml'
+      - 'tests/test_analyser_consumer_contract.py'
+      - 'scripts/verify_real_sidecar.py'
+      - 'src/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+permissions:
+  contents: read
+jobs:
+  contract:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            binary: target/debug/bliss-guidance-essentia
+          - os: windows-latest
+            binary: target/debug/bliss-guidance-essentia.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: chrober/essentia-analyser
+          ref: 6ce472c55cfdf20b44eec923c9a1362b9e93b724
+          path: pinned-analyser
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - name: Test actual analyser DDL with synthetic profile/history rows
+        env:
+          ESSENTIA_ANALYSER_SOURCE: pinned-analyser
+          ESSENTIA_NATIVE_SMOKE_BIN: ${{ matrix.binary }}
+        run: python tests/test_analyser_consumer_contract.py

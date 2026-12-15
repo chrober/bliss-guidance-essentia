@@ -1,0 +1,233 @@
+name: Native Essentia Guidance research packaging
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/research-packaging.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'third-party-licenses/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research-package-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      locked: ${{ steps.lock.outputs.locked }}
+      commit: ${{ steps.lock.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          components: rustfmt
+      - name: Require committed lockfile for binary staging
+        id: lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if ! git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
+            cargo generate-lockfile
+            echo 'BEGIN GENERATED CARGO LOCK'
+            cat Cargo.lock
+            echo 'END GENERATED CARGO LOCK'
+            echo 'locked=false' >> "$GITHUB_OUTPUT"
+            echo 'Bootstrap only: commit this lockfile before any binary staging.'
+          else
+            cargo metadata --locked --format-version 1 >/dev/null
+            echo 'locked=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test release inputs
+        run: |
+          cargo fmt --all -- --check
+          cargo test --locked --all-targets
+          python tests/test_source_archive.py
+          python tests/test_license_bundle.py
+          python tests/test_pi_arm64_abi.py
+
+  source:
+    needs: qualify
+    if: needs.qualify.outputs.locked == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.qualify.outputs.commit }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - name: Capture corresponding source and notices
+        run: |
+          set -euo pipefail
+          mkdir source-assets
+          python scripts/build_source_archive.py --repo . --commit "$(git rev-parse HEAD)" --output source-assets/bliss-guidance-essentia-source.tar.gz
+          python scripts/build_license_bundle.py source-assets/bliss-guidance-essentia-source.tar.gz source-assets/bliss-guidance-essentia-third-party-licenses.zip
+          python scripts/verify_distribution_inventory.py --source source-assets/bliss-guidance-essentia-source.tar.gz --notices source-assets/bliss-guidance-essentia-third-party-licenses.zip --commit "$(git rev-parse HEAD)" > source-assets/DISTRIBUTION-INVENTORY.json
+          (cd source-assets && sha256sum *.tar.gz *.zip DISTRIBUTION-INVENTORY.json > SHA256SUMS)
+          mkdir offline-check
+          tar -xzf source-assets/bliss-guidance-essentia-source.tar.gz -C offline-check
+          (cd offline-check/source && CARGO_HOME="$RUNNER_TEMP/empty-cargo" cargo check --locked --offline)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bliss-guidance-essentia-source
+          path: source-assets/*
+          retention-days: 7
+          if-no-files-found: error
+
+  build:
+    needs: [qualify, source]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: bliss-guidance-essentia-x86_64-linux
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            binary: bliss-guidance-essentia
+            cross: false
+          - asset: bliss-guidance-essentia-aarch64-linux
+            runner: ubuntu-24.04
+            target: aarch64-unknown-linux-gnu
+            binary: bliss-guidance-essentia
+            cross: true
+          - asset: bliss-guidance-essentia-armhf-linux
+            runner: ubuntu-24.04
+            target: armv7-unknown-linux-gnueabihf
+            binary: bliss-guidance-essentia
+            cross: true
+          - asset: bliss-guidance-essentia-windows.exe
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            binary: bliss-guidance-essentia.exe
+            cross: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.qualify.outputs.commit }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install pinned cross toolchain (existing provider convention)
+        if: matrix.cross
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/cross.tar.gz"
+          curl --fail --location --retry 3 --output "$archive" https://github.com/cross-rs/cross/releases/download/v0.2.5/cross-x86_64-unknown-linux-gnu.tar.gz
+          echo "642375d1bcf3bd88272c32ba90e999f3d983050adf45e66bd2d3887e8e838bad  $archive" | sha256sum --check
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      # cross's user-mode QEMU runner starts the test binary explicitly, but
+      # the Rust integration test then execs a second target binary. Register
+      # fixed-interpreter handlers in the runner kernel for that nested exec.
+      - name: Register ARM binfmt handlers
+        if: matrix.cross
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64,arm
+      - name: Verify nested ARM executable support
+        if: matrix.cross
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            aarch64-*) handler=qemu-aarch64 ;;
+            armv7-*) handler=qemu-arm ;;
+            *) echo "Unexpected cross target" >&2; exit 1 ;;
+          esac
+          file="/proc/sys/fs/binfmt_misc/$handler"
+          cat "$file"
+          grep -qx enabled "$file"
+          grep -Eq '^flags:.*F' "$file"
+      - name: Locked release build and native tests
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          USE_CROSS: ${{ matrix.cross }}
+        run: |
+          set -euo pipefail
+          if [ "$USE_CROSS" = true ]; then
+            cross build --release --locked --target "$TARGET"
+            cross test --release --locked --target "$TARGET" --all-targets
+          else
+            cargo build --release --locked --target "$TARGET"
+            cargo test --release --locked --target "$TARGET" --all-targets
+            "target/$TARGET/release/${{ matrix.binary }}" version --json
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: bliss-guidance-essentia-source
+          path: paired-source
+      - name: Verify matching source and notices for this binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd paired-source && sha256sum --check SHA256SUMS)
+          python scripts/verify_distribution_inventory.py --source paired-source/bliss-guidance-essentia-source.tar.gz --notices paired-source/bliss-guidance-essentia-third-party-licenses.zip --commit "$(git rev-parse HEAD)"
+      - name: Stage native binary with provenance
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ASSET: ${{ matrix.asset }}
+          BINARY: ${{ matrix.binary }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          cp "target/$TARGET/release/$BINARY" "dist/$ASSET"
+          if [[ "$ASSET" != *.exe ]]; then chmod 0755 "dist/$ASSET"; fi
+          cp LICENSE dist/LICENSE
+          printf 'Research only; not a production release.\nCommit: %s\nTarget: %s\nSPI: 3\nSource and notices: bliss-guidance-essentia-source artifact in this run.\n' "$(git rev-parse HEAD)" "$TARGET" > dist/BUILD-PROVENANCE.txt
+          rustc --version --verbose >> dist/BUILD-PROVENANCE.txt
+          cp paired-source/*.tar.gz paired-source/*.zip paired-source/DISTRIBUTION-INVENTORY.json dist/
+          (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
+          # Record actual ELF dependencies and required glibc symbol versions.
+          if [[ "$TARGET" == *linux* ]]; then
+            if [[ "$TARGET" == aarch64-unknown-linux-gnu ]]; then
+              python scripts/verify_pi_arm64_abi.py "dist/$ASSET" dist/ELF-ABI.txt
+            else
+              readelf -W -h -l -d -V "dist/$ASSET" > dist/ELF-ABI.txt
+            fi
+          fi
+          (cd dist && sha256sum "$ASSET" "$ASSET.sha256" LICENSE BUILD-PROVENANCE.txt *.tar.gz *.zip DISTRIBUTION-INVENTORY.json > SHA256SUMS
+           if [ -f ELF-ABI.txt ]; then sha256sum ELF-ABI.txt >> SHA256SUMS; fi)
+      # Limited user-authorized ARM64 research artifact on this dedicated
+      # same-repository PR branch only. All other builds stay runner-local.
+      # No release, tag, plugin feed update, or deployment.
+      - name: Verify staged research asset
+        shell: bash
+        run: |
+          cd dist
+          sha256sum --check "${{ matrix.asset }}.sha256"
+          sha256sum --check SHA256SUMS
+      - name: Upload approved short-lived Pi ARM64 research package
+        if: >-
+          matrix.target == 'aarch64-unknown-linux-gnu' &&
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.head_ref == 'feat/guidance-pi-arm64-research-artifact' &&
+          github.base_ref == 'feat/guidance-experimental-integration-baseline'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bliss-guidance-essentia-pi-arm64-research
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
