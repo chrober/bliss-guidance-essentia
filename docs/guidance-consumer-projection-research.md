@@ -76,3 +76,48 @@ all runs within each group. Six sessions per variant, no host deadline
 claim. Inputs and remote checksums verified before/after; original
 retained even on failure. No runtime, analyser or host changes. CI
 loopback gate required before user physical execution.
+
+## Physical paired result — 2026-12-15
+
+Operator aggregate essentia-guidance-projection-ab-v1 PASS. All seven
+workflows at e704d983 passed (including 49590960236). Same qualified
+binary b692f5ea7393d63146cb519aaf77748b0ac467cdb1358f925d618dbd9717fc00,
+original SHA 8ea929a2c243e8a2df2d720d73e2fa06aff9e68b24ee9348c6849a8652e877d2,
+projection SHA f2a7a0c8c07149ae9e7a041a98ed672e508a90cdb12d95cd6a6ab926da02f98b.
+Same cohort/reference and exact original artifact verified, no original
+retransfer, three alternating pairs per anchor group, 12 sessions.
+401 candidates, 400 dual head, one unavailable; 800 emitted signals per
+session, bitwise equal decoded score/confidence across variants and
+repeats within each group. Independent geometry/confidence matched;
+local sources and remote snapshots/executable unchanged. Projection
+staging 10420.657 ms, not per-request latency. Warm/unspecified cache,
+no eviction. Pre/post 60.8/64.2 C, throttle flags unchanged 0xe0000.
+
+| Median ms | Original 1 | Projected 1 | Original 32 | Projected 32 |
+|---|---:|---:|---:|---:|
+| Describe | 263.259 | 253.496 | 264.376 | 266.695 |
+| Prepare | 2535.672 | 810.859 | 2548.414 | 814.676 |
+| Score 200 | 59.068 | 61.508 | 103.520 | 109.826 |
+| Score 200 | 50.069 | 52.467 | 94.123 | 93.361 |
+| Score 1 | 3.869 | 5.573 | 11.029 | 11.927 |
+| Session | 2933.290 | 1202.136 | 3028.244 | 1313.639 |
+
+Prepare ~3.13x faster (68% lower), session ~2.44x / 2.31x faster.
+All six projected prepare exchanges 810.009–815.996 ms. Five of six
+projected full SSH sessions below 1500 ms; one 1556.362 ms, with a
+511.217 ms describe roundtrip. Do not equate SSH process setup/exit
+with native-only timing or independent remote reap. Host deadlines
+and actual host parity not exercised; no production readiness or
+musical relevance claim. No relaxed SHA integrity or new dependency.
+
+Decision: stop standalone performance tuning; carry projection into
+provider-owned offline generation publication as an explicit opt-in.
+Existing FeatureGeneration lease, canonical descriptor and native
+full hash of actual projected bytes must be retained. Preserve source
+provenance separately, with offline independent byte/type row parity,
+source digest and distinct projection digest bound to publication.
+No per-job projection, no changes to analyser, no Python target runtime
+requirement, no generic host change. Qualify actual Perl mapping and
+native responses on original vs projection including stale/conflicting
+heads and refusal/lease lifecycle before physical Lab pilot. Generic
+HTTP 413 at mixer 3f6997b remains independent blocker.
