@@ -57,3 +57,22 @@ benchmark until projection size is known. Current physical executable
 can be reused for a later research-only projection benchmark, subject
 to the same exact hash and closed-input guards. No SHA dependency change,
 publication or production claim.
+
+## Actual projection and paired target gate (2026-12-15)
+
+Operator projection PASS: 301387776 -> 95600640 bytes (31.7201% retained,
+68.2799% reduction), 3.404 s creation. Two models, 130056 feature and
+130056 state rows exactly equal including SQLite types and BLOB bytes.
+Original SHA matches earlier physical baseline. Projection digest is
+f2a7a0c8c07149ae9e7a041a98ed672e508a90cdb12d95cd6a6ab926da02f98b.
+No native or host parity yet. Linear size scaling of the 2.56 s Prepare
+suggests ~0.81 s only as an estimate; physical paired timing required.
+New offline A/B harness reuses exact original remote snapshot and
+identity artifact (regenerated cohort/artifact hash must match), stages
+only projected snapshot and same identity artifact, alternates paired
+sessions in both anchor groups, independently validates all responses
+and compares decoded binary64 score/confidence bits and key sets across
+all runs within each group. Six sessions per variant, no host deadline
+claim. Inputs and remote checksums verified before/after; original
+retained even on failure. No runtime, analyser or host changes. CI
+loopback gate required before user physical execution.

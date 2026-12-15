@@ -173,6 +173,40 @@ class SmokeTest(unittest.TestCase):
             sys.path.pop(0)
 
     @unittest.skipUnless(os.environ.get("ESSENTIA_NATIVE_SMOKE_SSH"),"SSH fixture not configured")
+    def test_projection_ab_reuses_original(self):
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+        try:
+            from project_guidance_snapshot import project
+            from benchmark_real_sidecar_phases import benchmark
+            from benchmark_projection_ab import compare
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                b,s=self.fixture(root,450)
+                with smoke.closing(sqlite3.connect(s)) as db:
+                    db.execute("CREATE TABLE history(payload BLOB)")
+                    db.execute("INSERT INTO history VALUES(zeroblob(1048576))")
+                    db.commit()
+                out=root/"compact"
+                project(s,out)
+                c=out/"guidance-projection.sqlite"
+                binary=Path(os.environ["ESSENTIA_NATIVE_SMOKE_BIN"]).resolve()
+                old,new=(smoke.SSHTransport(os.environ["ESSENTIA_NATIVE_SMOKE_SSH"],
+                    socket.gethostname(),str(binary),str(root/w),smoke.digest(binary))
+                    for w in ("original","projected"))
+                pins={m:m+"-pin" for m in smoke.HEADS}
+                benchmark(str(binary),s,b,pins,True,401,[1,32],1,root,old)
+                result=compare(s,c,b,pins,True,root,old,new,smoke.digest(s),smoke.digest(c),1)
+                self.assertTrue(result["native_signal_confidence_bitwise_equal"])
+                self.assertFalse(result["original_retransferred"])
+                self.assertEqual(len(result["groups"]),2)
+                self.assertEqual(result["groups"][1]["pair_order"],[["projection","original"]])
+                self.assertEqual(result["candidate_head_coverage"],{"0":1,"1":1,"2":399})
+                self.assertEqual(sorted(p.name for p in (root/"projected").iterdir()),
+                    ["features.sqlite","identities.json"])
+        finally:
+            sys.path.pop(0)
+
+    @unittest.skipUnless(os.environ.get("ESSENTIA_NATIVE_SMOKE_SSH"),"SSH fixture not configured")
     def test_ssh_phase_timing_batched_cohort(self):
         sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
         try:
